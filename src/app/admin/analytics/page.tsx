@@ -4,6 +4,7 @@ import { useState, useEffect, useCallback } from "react";
 import Link from "next/link";
 import Image from "next/image";
 import AdminGate, { getAdminKey } from "@/components/AdminGate";
+import PostReach from "@/components/PostReach";
 
 type RangeKey = "today" | "7d" | "30d";
 
@@ -62,6 +63,7 @@ interface CutepointAnalytics {
   topEvents: { name: string; count: number }[];
   trend: { date: string; users: number; views: number }[];
   facebook: FacebookAnalytics;
+  instagram: FacebookAnalytics;
   fetchedAt: string;
 }
 
@@ -181,12 +183,12 @@ function RankList({
 }
 
 // Facebook 沒有 UTM 資料時的提示
-function NoUtmNotice() {
+function NoUtmNotice({ name }: { name: string }) {
   return (
     <div className="bg-sky-50 border border-sky-200 rounded-2xl px-4 py-3 text-[11px] sm:text-xs font-semibold text-sky-800 leading-relaxed">
-      目前尚無可辨識的 Facebook UTM 流量。
+      目前尚無可辨識的 {name} UTM 流量。
       <br />
-      請在 Facebook 貼文網址加入 utm_source、utm_medium、utm_campaign 與 utm_content。
+      請在 {name} 的連結網址加入 utm_source、utm_medium、utm_campaign 與 utm_content。
     </div>
   );
 }
@@ -256,13 +258,13 @@ function FbTable({
 }
 
 // Facebook 每日趨勢（三組長條：工作階段 / 詢價 / LINE 點擊）
-function FbTrendChart({ trend }: { trend: FbTrendRow[] }) {
+function FbTrendChart({ name, trend }: { name: string; trend: FbTrendRow[] }) {
   const max = Math.max(...trend.flatMap((t) => [t.sessions, t.inquiries, t.lineClicks]), 1);
   return (
     <div className="bg-white rounded-3xl border border-brand-border shadow-sm p-5 sm:p-6 min-w-0">
       <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
         <h3 className="text-sm font-extrabold text-brand-dark flex items-center gap-1.5">
-          <span>📊</span> Facebook 每日趨勢
+          <span>📊</span> {name} 每日趨勢
         </h3>
         <div className="flex flex-wrap gap-3 text-[10px] font-bold text-brand-muted">
           <span className="flex items-center gap-1">
@@ -341,10 +343,12 @@ function UtmGuide() {
   return (
     <div className="bg-white rounded-3xl border border-brand-border shadow-sm p-5 sm:p-6 space-y-3">
       <h3 className="text-sm font-extrabold text-brand-dark flex items-center gap-1.5">
-        <span>🔗</span> Facebook 貼文網址 UTM 標記說明
+        <span>🔗</span> 社群連結 UTM 標記說明
       </h3>
       <p className="text-[11px] sm:text-xs text-brand-muted font-semibold leading-relaxed">
         貼文只要帶上 UTM 參數，後台就能分辨是哪一篇貼文、哪一個活動帶來的流量與詢價。
+        IG 貼文內文的網址不能點，請放在個人檔案連結或限時動態連結貼紙，並把 utm_source 改為
+        instagram。
       </p>
       <div className="bg-gray-50 border border-gray-200 rounded-2xl p-3 space-y-2">
         <code className="block text-[10px] sm:text-[11px] font-mono text-brand-dark break-all leading-relaxed">
@@ -359,7 +363,7 @@ function UtmGuide() {
       </div>
       <ul className="text-[11px] sm:text-xs font-semibold text-brand-muted space-y-1.5">
         <li>
-          <code className="font-mono text-brand-dark">utm_source</code>：流量平台（例：facebook）
+          <code className="font-mono text-brand-dark">utm_source</code>：流量平台（facebook 或 instagram）
         </li>
         <li>
           <code className="font-mono text-brand-dark">utm_medium</code>：自然貼文
@@ -374,6 +378,132 @@ function UtmGuide() {
           <code className="font-mono text-brand-dark">utm_content</code>：個別貼文名稱
         </li>
       </ul>
+    </div>
+  );
+}
+
+// 單一社群來源的導流分析（Facebook / Instagram 共用）
+function SourceSection({
+  name,
+  short,
+  icon,
+  s,
+  rangeLabel,
+}: {
+  name: string;
+  short: string;
+  icon: string;
+  s: FacebookAnalytics;
+  rangeLabel: string;
+}) {
+  return (
+    <div className="space-y-4 sm:space-y-6">
+      <div className="flex flex-wrap items-center gap-2 pt-2">
+        <h2 className="text-base font-black text-brand-dark flex items-center gap-1.5">
+          <span>{icon}</span> {name} 導流分析
+        </h2>
+        <span className="text-[11px] font-bold text-brand-muted bg-white border border-brand-border rounded-full px-2.5 py-1">
+          {rangeLabel}
+        </span>
+      </div>
+
+      {!s.hasUtm && <NoUtmNotice name={name} />}
+
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+        <StatCard
+          label={`${short} 導入工作階段`}
+          value={s.sessions}
+          accent="text-indigo-600"
+          icon="🚪"
+          hint={
+            short === "FB"
+              ? "來源含 facebook / m.facebook.com / l.facebook.com / lm.facebook.com / Meta 廣告等"
+              : "來源含 instagram / l.instagram.com / ig"
+          }
+        />
+        <StatCard
+          label={`${short} 自然流量`}
+          value={s.organicSessions}
+          accent="text-teal-600"
+          icon="🌱"
+          hint={`utm_medium=organic_social，或無 UTM 的 ${name} referral`}
+        />
+        <StatCard
+          label={`${short} 付費流量`}
+          value={s.paidSessions}
+          accent="text-rose-600"
+          icon="💰"
+          hint="utm_medium=paid_social / cpc 等付費媒介"
+        />
+        <StatCard
+          label={`${short} 導入後詢價數`}
+          value={s.inquiries}
+          accent="text-brand-orange"
+          icon="📮"
+          hint="submit_inquiry（詢價成功送出後才計）"
+        />
+      </div>
+
+      <div className="grid grid-cols-3 gap-3 sm:gap-4">
+        <StatCard
+          label={`${short} 詢價轉換率`}
+          value={s.conversionRate}
+          display={formatPct(s.conversionRate)}
+          accent="text-brand-orange"
+          icon="🎯"
+          hint={`${short} 導入詢價數 ÷ ${short} 導入工作階段 × 100%（工作階段為 0 時顯示 0%）`}
+        />
+        <StatCard
+          label={`${short} 導入後 LINE 點擊`}
+          value={s.lineClicks}
+          accent="text-green-600"
+          icon="💬"
+        />
+        <StatCard
+          label={`${short} 導入後試算次數`}
+          value={s.calculatePrice}
+          accent="text-purple-600"
+          icon="🧮"
+        />
+      </div>
+
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 sm:gap-6">
+        <FbTable
+          title={`${name} 熱門活動 Top 5`}
+          icon="🏅"
+          headers={["活動名稱（utm_campaign）", "工作階段", "詢價", "轉換率"]}
+          rows={s.topCampaigns.map((c) => ({
+            name: c.name,
+            cells: [
+              c.sessions.toLocaleString(),
+              c.inquiries.toLocaleString(),
+              formatPct(c.conversionRate),
+            ],
+          }))}
+          emptyText={`尚無帶 utm_campaign 的 ${name} 流量`}
+        />
+        <FbTable
+          title={`${name} 熱門貼文 Top 5`}
+          icon="📝"
+          headers={["貼文名稱（utm_content）", "工作階段", "詢價", "LINE"]}
+          rows={s.topContents.map((c) => ({
+            name: c.name,
+            cells: [
+              c.sessions.toLocaleString(),
+              c.inquiries.toLocaleString(),
+              c.lineClicks.toLocaleString(),
+            ],
+          }))}
+          emptyText={`尚無帶 utm_content 的 ${name} 流量`}
+        />
+        <FbTrendChart name={name} trend={s.trend} />
+        <RankList
+          title={`${name} 來源明細`}
+          icon="🔍"
+          rows={s.sources.map((x) => ({ label: x.source, value: x.sessions }))}
+          emptyText={`尚無 ${name} 導入流量`}
+        />
+      </div>
     </div>
   );
 }
@@ -428,6 +558,7 @@ function AnalyticsPanel() {
   const data = resp?.data ?? null;
   const rangeLabel = RANGE_OPTIONS.find((o) => o.key === range)?.label ?? "近 7 天";
   const fb = data?.facebook ?? null;
+  const ig = data?.instagram ?? null;
   const trendMax = data ? Math.max(...data.trend.map((t) => t.views), 1) : 1;
 
   return (
@@ -476,6 +607,9 @@ function AnalyticsPanel() {
             </Link>
           </div>
         </div>
+
+        {/* 主指標：貼文觸及率（獨立於 GA4，GA 失敗也能看） */}
+        <PostReach />
 
         {/* 日期範圍選擇 */}
         <div className="bg-white p-2 rounded-2xl border border-brand-border shadow-sm inline-flex flex-wrap gap-1">
@@ -605,115 +739,10 @@ function AnalyticsPanel() {
               />
             </div>
 
-            {/* ===== Facebook 導流分析 ===== */}
-            {fb && (
-              <div className="space-y-4 sm:space-y-6">
-                <div className="flex flex-wrap items-center gap-2 pt-2">
-                  <h2 className="text-base font-black text-brand-dark flex items-center gap-1.5">
-                    <span>📣</span> Facebook 導流分析
-                  </h2>
-                  <span className="text-[11px] font-bold text-brand-muted bg-white border border-brand-border rounded-full px-2.5 py-1">
-                    {rangeLabel}
-                  </span>
-                </div>
-
-                {!fb.hasUtm && <NoUtmNotice />}
-
-                <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
-                  <StatCard
-                    label="FB 導入工作階段"
-                    value={fb.sessions}
-                    accent="text-indigo-600"
-                    icon="🚪"
-                    hint="來源含 facebook / m.facebook.com / l.facebook.com / lm.facebook.com / Meta 廣告等"
-                  />
-                  <StatCard
-                    label="FB 自然流量"
-                    value={fb.organicSessions}
-                    accent="text-teal-600"
-                    icon="🌱"
-                    hint="utm_medium=organic_social，或無 UTM 的 Facebook referral"
-                  />
-                  <StatCard
-                    label="FB 付費流量"
-                    value={fb.paidSessions}
-                    accent="text-rose-600"
-                    icon="💰"
-                    hint="utm_medium=paid_social / cpc 等付費媒介"
-                  />
-                  <StatCard
-                    label="FB 導入後詢價數"
-                    value={fb.inquiries}
-                    accent="text-brand-orange"
-                    icon="📮"
-                    hint="submit_inquiry（詢價成功送出後才計）"
-                  />
-                </div>
-
-                <div className="grid grid-cols-3 gap-3 sm:gap-4">
-                  <StatCard
-                    label="FB 詢價轉換率"
-                    value={fb.conversionRate}
-                    display={formatPct(fb.conversionRate)}
-                    accent="text-brand-orange"
-                    icon="🎯"
-                    hint="FB 導入詢價數 ÷ FB 導入工作階段 × 100%（工作階段為 0 時顯示 0%）"
-                  />
-                  <StatCard
-                    label="FB 導入後 LINE 點擊"
-                    value={fb.lineClicks}
-                    accent="text-green-600"
-                    icon="💬"
-                  />
-                  <StatCard
-                    label="FB 導入後試算次數"
-                    value={fb.calculatePrice}
-                    accent="text-purple-600"
-                    icon="🧮"
-                  />
-                </div>
-
-                <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 sm:gap-6">
-                  <FbTable
-                    title="Facebook 熱門活動 Top 5"
-                    icon="🏅"
-                    headers={["活動名稱（utm_campaign）", "工作階段", "詢價", "轉換率"]}
-                    rows={fb.topCampaigns.map((c) => ({
-                      name: c.name,
-                      cells: [
-                        c.sessions.toLocaleString(),
-                        c.inquiries.toLocaleString(),
-                        formatPct(c.conversionRate),
-                      ],
-                    }))}
-                    emptyText="尚無帶 utm_campaign 的 Facebook 流量"
-                  />
-                  <FbTable
-                    title="Facebook 熱門貼文 Top 5"
-                    icon="📝"
-                    headers={["貼文名稱（utm_content）", "工作階段", "詢價", "LINE"]}
-                    rows={fb.topContents.map((c) => ({
-                      name: c.name,
-                      cells: [
-                        c.sessions.toLocaleString(),
-                        c.inquiries.toLocaleString(),
-                        c.lineClicks.toLocaleString(),
-                      ],
-                    }))}
-                    emptyText="尚無帶 utm_content 的 Facebook 流量"
-                  />
-                  <FbTrendChart trend={fb.trend} />
-                  <RankList
-                    title="Facebook 來源明細"
-                    icon="🔍"
-                    rows={fb.sources.map((s) => ({ label: s.source, value: s.sessions }))}
-                    emptyText="尚無 Facebook 導入流量"
-                  />
-                </div>
-
-                <UtmGuide />
-              </div>
-            )}
+            {/* ===== 社群導流分析 ===== */}
+            {fb && <SourceSection name="Facebook" short="FB" icon="📣" s={fb} rangeLabel={rangeLabel} />}
+            {ig && <SourceSection name="Instagram" short="IG" icon="📸" s={ig} rangeLabel={rangeLabel} />}
+            <UtmGuide />
 
             {/* ===== 全站數據 ===== */}
             <h2 className="text-base font-black text-brand-dark flex items-center gap-1.5 pt-2">

@@ -74,6 +74,7 @@ export interface CutepointAnalytics {
   topEvents: { name: string; count: number }[];
   trend: { date: string; users: number; views: number }[];
   facebook: FacebookAnalytics;
+  instagram: FacebookAnalytics;
   fetchedAt: string;
 }
 
@@ -242,6 +243,12 @@ export function isFacebookSource(source: string): boolean {
   if (s === "messenger" || s.includes("messenger.com")) return true;
   if (s === "an" || s === "audience_network") return true;
   return false;
+}
+
+// Instagram：instagram / instagram.com / l.instagram.com / ig（IG 個人檔案連結常見值）
+export function isInstagramSource(source: string): boolean {
+  const s = source.toLowerCase().trim();
+  return s === "ig" || s.includes("instagram");
 }
 
 type FbChannel = "organic" | "paid" | "other";
@@ -435,6 +442,15 @@ export async function fetchCutepointAnalytics(
     fbTrendEventsRep,
     trend.map((t) => t.date)
   );
+  // ponytail: IG 與 FB 共用同一批 GA4 查詢、組裝函式與型別（名稱沿用 Fb），只換來源判斷
+  const instagram = buildFacebook(
+    fbSessionsRep,
+    fbEventsRep,
+    fbTrendSessionsRep,
+    fbTrendEventsRep,
+    trend.map((t) => t.date),
+    isInstagramSource
+  );
 
   return {
     range,
@@ -457,6 +473,7 @@ export async function fetchCutepointAnalytics(
     topEvents: eventRows.slice(0, 10),
     trend,
     facebook,
+    instagram,
     fetchedAt: new Date().toISOString(),
   };
 }
@@ -468,7 +485,8 @@ export function buildFacebook(
   eventsRep: Ga4Report,
   trendSessionsRep: Ga4Report,
   trendEventsRep: Ga4Report,
-  allDates: string[]
+  allDates: string[],
+  match: (source: string) => boolean = isFacebookSource
 ): FacebookAnalytics {
   let sessions = 0;
   let organicSessions = 0;
@@ -482,7 +500,7 @@ export function buildFacebook(
 
   for (const r of sessionsRep.rows ?? []) {
     const source = dim(r, 0);
-    if (!isFacebookSource(source)) continue;
+    if (!match(source)) continue;
     const medium = dim(r, 1);
     const campaign = dim(r, 2);
     const content = dim(r, 3);
@@ -515,7 +533,7 @@ export function buildFacebook(
 
   for (const r of eventsRep.rows ?? []) {
     const source = dim(r, 0);
-    if (!isFacebookSource(source)) continue;
+    if (!match(source)) continue;
     const campaign = dim(r, 1);
     const content = dim(r, 2);
     const eventName = dim(r, 3);
@@ -570,11 +588,11 @@ export function buildFacebook(
   for (const d of allDates) ensure(d);
 
   for (const r of trendSessionsRep.rows ?? []) {
-    if (!isFacebookSource(dim(r, 1))) continue;
+    if (!match(dim(r, 1))) continue;
     ensure(dim(r, 0)).sessions += num(r.metricValues?.[0]?.value);
   }
   for (const r of trendEventsRep.rows ?? []) {
-    if (!isFacebookSource(dim(r, 1))) continue;
+    if (!match(dim(r, 1))) continue;
     const row = ensure(dim(r, 0));
     const eventName = dim(r, 2);
     const c = num(r.metricValues?.[0]?.value);
