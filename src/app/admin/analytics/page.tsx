@@ -1,76 +1,48 @@
 "use client";
 
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, type ReactNode } from "react";
 import Link from "next/link";
 import Image from "next/image";
 import AdminGate, { getAdminKey } from "@/components/AdminGate";
-import PostReach from "@/components/PostReach";
-
-type RangeKey = "today" | "7d" | "30d";
+import UtmBuilder from "@/components/UtmBuilder";
+import PostHelper from "@/components/PostHelper";
+import { BestTime, EpisodePanel, PlatformCompare, SocialImport, TopPosts, useSocialStore } from "@/components/PostReach";
+import {
+  TZ,
+  buildHealth,
+  buildInsights,
+  buildWeeklyReport,
+  fmtRange,
+  groupStat,
+  isMature,
+  pctChange,
+  primaryRatio,
+  rate,
+  resolvePeriod,
+  taipeiDate,
+  type ApiStatus,
+  type CutepointAnalytics,
+  type FbTrendRow,
+  type HealthIssue,
+  type Period,
+  type RangeKey,
+  type SocialAnalytics,
+} from "@/lib/socialAnalytics";
 
 const RANGE_OPTIONS: { key: RangeKey; label: string }[] = [
+  { key: "7d", label: "近七天" },
+  { key: "30d", label: "近三十天" },
+  { key: "custom", label: "自訂期間" },
   { key: "today", label: "今天" },
-  { key: "7d", label: "近 7 天" },
-  { key: "30d", label: "近 30 天" },
 ];
-
-interface FbCampaignRow {
-  name: string;
-  sessions: number;
-  inquiries: number;
-  conversionRate: number;
-}
-interface FbContentRow {
-  name: string;
-  sessions: number;
-  inquiries: number;
-  lineClicks: number;
-}
-interface FbTrendRow {
-  date: string;
-  sessions: number;
-  inquiries: number;
-  lineClicks: number;
-}
-interface FacebookAnalytics {
-  sessions: number;
-  organicSessions: number;
-  paidSessions: number;
-  otherSessions: number;
-  inquiries: number;
-  lineClicks: number;
-  calculatePrice: number;
-  conversionRate: number;
-  hasUtm: boolean;
-  sources: { source: string; sessions: number }[];
-  topCampaigns: FbCampaignRow[];
-  topContents: FbContentRow[];
-  trend: FbTrendRow[];
-}
-
-interface CutepointAnalytics {
-  range: RangeKey;
-  rangeLabel: string;
-  todayUsers: number;
-  users: number;
-  pageViews: number;
-  calculatePrice: number;
-  submitInquiry: number;
-  clickLine: number;
-  clickFacebook: number;
-  topPages: { path: string; views: number }[];
-  sources: { source: string; sessions: number }[];
-  topEvents: { name: string; count: number }[];
-  trend: { date: string; users: number; views: number }[];
-  facebook: FacebookAnalytics;
-  instagram: FacebookAnalytics;
-  fetchedAt: string;
-}
 
 interface ApiResponse {
   configured: boolean;
+  status: ApiStatus;
   stale: boolean;
-  range?: RangeKey;
+  period?: Period;
+  provisional?: boolean;
+  lastSuccessAt?: string;
   missingEnv?: string[];
   data: CutepointAnalytics | null;
   error?: string;
@@ -91,8 +63,12 @@ const eventLabels: { [key: string]: string } = {
   user_engagement: "使用者互動",
 };
 
-const UTM_EXAMPLE =
-  "https://cutepoint.vercel.app/?utm_source=facebook&utm_medium=organic_social&utm_campaign=pet_figure&utm_content=calico_cat_post";
+const STATUS_TEXT: Record<ApiStatus, string> = {
+  ok: "正常",
+  stale: "更新失敗，顯示上次成功的資料",
+  error: "更新失敗",
+  not_configured: "尚未設定",
+};
 
 // yyyymmdd → m/d
 function formatGaDate(d: string): string {
@@ -100,10 +76,9 @@ function formatGaDate(d: string): string {
   return `${Number(d.slice(4, 6))}/${Number(d.slice(6, 8))}`;
 }
 
-// 百分比顯示（後端已做除以零保護，這裡再擋一次 NaN / Infinity）
-function formatPct(v: number): string {
-  if (!Number.isFinite(v) || v <= 0) return "0%";
-  return `${v}%`;
+// 百分比顯示：null（分母為 0／無資料）顯示「—」，真實 0 才顯示 0%
+function formatPct(v: number | null): string {
+  return v === null || !Number.isFinite(v) ? "—" : `${v}%`;
 }
 
 function StatCard({
@@ -111,28 +86,49 @@ function StatCard({
   value,
   accent,
   icon,
-  display,
   hint,
+  delta,
 }: {
   label: string;
-  value: number;
+  value: string;
   accent: string;
   icon: string;
-  display?: string;
   hint?: string;
+  delta?: ReactNode;
 }) {
   return (
-    <div
-      className="bg-white p-4 sm:p-5 rounded-3xl border border-brand-border shadow-sm min-w-0"
-      title={hint}
-    >
+    <div className="bg-white p-4 sm:p-5 rounded-3xl border border-brand-border shadow-sm min-w-0" title={hint}>
       <span className={`text-[10px] font-bold tracking-wider block truncate ${accent}`}>
         {icon} {label}
       </span>
-      <span className={`text-xl sm:text-2xl font-black mt-1 block ${accent}`}>
-        {display ?? value.toLocaleString()}
-      </span>
+      <span className={`text-xl sm:text-2xl font-black mt-1 block ${accent}`}>{value}</span>
+      {delta !== undefined && <span className="text-[10px] font-bold text-brand-muted block mt-0.5">{delta}</span>}
     </div>
+  );
+}
+
+// 較上期：上期沒有資料時不顯示百分比
+function Delta({ cur, prev }: { cur: number; prev: number }) {
+  const c = pctChange(cur, prev);
+  if (c === null) return <>上期無資料</>;
+  return (
+    <>
+      較上期 <span className={c > 0 ? "text-emerald-600" : c < 0 ? "text-rose-600" : ""}>{c > 0 ? "+" : ""}{c}%</span>
+    </>
+  );
+}
+
+function Section({ n, title, sub, children }: { n: number; title: string; sub?: string; children: ReactNode }) {
+  return (
+    <section className="space-y-3 sm:space-y-4" aria-labelledby={`sec-${n}`}>
+      <div className="flex flex-wrap items-baseline gap-2 pt-2">
+        <h2 id={`sec-${n}`} className="text-base sm:text-lg font-black text-brand-dark">
+          {n}. {title}
+        </h2>
+        {sub && <span className="text-[11px] font-semibold text-brand-muted">{sub}</span>}
+      </div>
+      {children}
+    </section>
   );
 }
 
@@ -164,15 +160,10 @@ function RankList({
                   <span className="text-brand-muted mr-1.5">{idx + 1}.</span>
                   {row.label}
                 </span>
-                <span className="text-brand-orange font-black shrink-0">
-                  {row.value.toLocaleString()}
-                </span>
+                <span className="text-brand-orange font-black shrink-0">{row.value.toLocaleString()}</span>
               </div>
               <div className="h-1.5 bg-gray-100 rounded-full overflow-hidden">
-                <div
-                  className="h-full bg-brand-orange/70 rounded-full"
-                  style={{ width: `${Math.max((row.value / max) * 100, 2)}%` }}
-                />
+                <div className="h-full bg-brand-orange/70 rounded-full" style={{ width: `${Math.max((row.value / max) * 100, 2)}%` }} />
               </div>
             </div>
           ))}
@@ -182,18 +173,16 @@ function RankList({
   );
 }
 
-// Facebook 沒有 UTM 資料時的提示
+// 社群沒有 UTM 資料時的提示
 function NoUtmNotice({ name }: { name: string }) {
   return (
     <div className="bg-sky-50 border border-sky-200 rounded-2xl px-4 py-3 text-[11px] sm:text-xs font-semibold text-sky-800 leading-relaxed">
-      目前尚無可辨識的 {name} UTM 流量。
-      <br />
-      請在 {name} 的連結網址加入 utm_source、utm_medium、utm_campaign 與 utm_content。
+      目前尚無可辨識的 {name} UTM 流量。請用上方「一鍵 UTM 網址」產生 {name} 專用連結再發文。
     </div>
   );
 }
 
-// Facebook 熱門活動 / 貼文表格（手機版可橫向捲動、長名稱截斷）
+// 熱門活動 / 貼文表格（手機版可橫向捲動、長名稱截斷）
 function FbTable({
   title,
   icon,
@@ -229,10 +218,7 @@ function FbTable({
             </thead>
             <tbody>
               {rows.map((row, idx) => (
-                <tr
-                  key={`${row.name}-${idx}`}
-                  className="border-b border-brand-border/30 last:border-0"
-                >
+                <tr key={`${row.name}-${idx}`} className="border-b border-brand-border/30 last:border-0">
                   <td className="py-2 pr-2 font-semibold text-brand-dark max-w-[140px] sm:max-w-[220px]">
                     <span className="block truncate" title={row.name}>
                       <span className="text-brand-muted mr-1.5">{idx + 1}.</span>
@@ -240,10 +226,7 @@ function FbTable({
                     </span>
                   </td>
                   {row.cells.map((c, i) => (
-                    <td
-                      key={i}
-                      className="py-2 pl-2 text-right font-black text-brand-dark whitespace-nowrap"
-                    >
+                    <td key={i} className="py-2 pl-2 text-right font-black text-brand-dark whitespace-nowrap">
                       {c}
                     </td>
                   ))}
@@ -257,7 +240,7 @@ function FbTable({
   );
 }
 
-// Facebook 每日趨勢（三組長條：工作階段 / 詢價 / LINE 點擊）
+// 每日趨勢（三組長條：工作階段 / 詢價 / LINE 點擊）
 function FbTrendChart({ name, trend }: { name: string; trend: FbTrendRow[] }) {
   const max = Math.max(...trend.flatMap((t) => [t.sessions, t.inquiries, t.lineClicks]), 1);
   return (
@@ -284,252 +267,109 @@ function FbTrendChart({ name, trend }: { name: string; trend: FbTrendRow[] }) {
       {trend.length === 0 ? (
         <p className="text-xs text-gray-400 font-semibold py-6 text-center">尚無趨勢數據</p>
       ) : (
-        <>
-          <div className="overflow-x-auto -mx-1 px-1">
-            <div
-              className="flex items-end gap-2 h-40"
-              style={{ minWidth: `${Math.max(trend.length * 44, 280)}px` }}
-            >
-              {trend.map((t) => (
-                <div
-                  key={t.date}
-                  className="flex-1 flex flex-col items-center gap-1 h-full justify-end min-w-[36px]"
-                  title={`${formatGaDate(t.date)}：${t.sessions} 工作階段 / ${t.inquiries} 詢價 / ${t.lineClicks} LINE 點擊`}
-                >
-                  <div className="flex items-end gap-0.5 w-full h-full justify-center">
-                    <div
-                      className="w-1/3 max-w-3 bg-indigo-500/80 rounded-t"
-                      style={{ height: `${Math.max((t.sessions / max) * 100, 2)}%` }}
-                    />
-                    <div
-                      className="w-1/3 max-w-3 bg-brand-orange/80 rounded-t"
-                      style={{ height: `${Math.max((t.inquiries / max) * 100, 2)}%` }}
-                    />
-                    <div
-                      className="w-1/3 max-w-3 bg-green-500/80 rounded-t"
-                      style={{ height: `${Math.max((t.lineClicks / max) * 100, 2)}%` }}
-                    />
-                  </div>
-                  <span className="text-[9px] font-bold text-gray-400 whitespace-nowrap">
-                    {formatGaDate(t.date)}
-                  </span>
+        <div className="overflow-x-auto -mx-1 px-1">
+          <div className="flex items-end gap-2 h-40" style={{ minWidth: `${Math.max(trend.length * 44, 280)}px` }}>
+            {trend.map((t) => (
+              <div
+                key={t.date}
+                className="flex-1 flex flex-col items-center gap-1 h-full justify-end min-w-[36px]"
+                title={`${formatGaDate(t.date)}：${t.sessions} 工作階段 / ${t.inquiries} 詢價 / ${t.lineClicks} LINE 點擊`}
+              >
+                <div className="flex items-end gap-0.5 w-full h-full justify-center">
+                  <div className="w-1/3 max-w-3 bg-indigo-500/80 rounded-t" style={{ height: `${Math.max((t.sessions / max) * 100, 2)}%` }} />
+                  <div className="w-1/3 max-w-3 bg-brand-orange/80 rounded-t" style={{ height: `${Math.max((t.inquiries / max) * 100, 2)}%` }} />
+                  <div className="w-1/3 max-w-3 bg-green-500/80 rounded-t" style={{ height: `${Math.max((t.lineClicks / max) * 100, 2)}%` }} />
                 </div>
-              ))}
-            </div>
+                <span className="text-[9px] font-bold text-gray-400 whitespace-nowrap">{formatGaDate(t.date)}</span>
+              </div>
+            ))}
           </div>
-          <p className="text-[10px] text-brand-muted font-semibold mt-3 text-center">
-            滑鼠移入可看每日完整數字
-          </p>
-        </>
+        </div>
       )}
     </div>
   );
 }
 
-// UTM 使用說明 + 複製範例網址
-function UtmGuide() {
-  const [copied, setCopied] = useState(false);
-
-  const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(UTM_EXAMPLE);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 3000);
-    } catch {
-      /* 剪貼簿不可用時忽略，使用者仍可手動選取複製 */
-    }
-  };
-
+// 單一社群來源的導流明細（Facebook / Instagram 共用，放在「進階」）
+function SourceSection({ name, short, icon, s }: { name: string; short: string; icon: string; s: SocialAnalytics }) {
   return (
-    <div className="bg-white rounded-3xl border border-brand-border shadow-sm p-5 sm:p-6 space-y-3">
-      <h3 className="text-sm font-extrabold text-brand-dark flex items-center gap-1.5">
-        <span>🔗</span> 社群連結 UTM 標記說明
+    <div className="space-y-4">
+      <h3 className="text-sm font-black text-brand-dark flex items-center gap-1.5 pt-2">
+        <span>{icon}</span> {name} 導流明細
       </h3>
-      <p className="text-[11px] sm:text-xs text-brand-muted font-semibold leading-relaxed">
-        貼文只要帶上 UTM 參數，後台就能分辨是哪一篇貼文、哪一個活動帶來的流量與詢價。
-        IG 貼文內文的網址不能點，請放在個人檔案連結或限時動態連結貼紙，並把 utm_source 改為
-        instagram。
-      </p>
-      <div className="bg-gray-50 border border-gray-200 rounded-2xl p-3 space-y-2">
-        <code className="block text-[10px] sm:text-[11px] font-mono text-brand-dark break-all leading-relaxed">
-          {UTM_EXAMPLE}
-        </code>
-        <button
-          onClick={copy}
-          className="px-3 py-1.5 rounded-full text-[11px] font-bold bg-brand-orange hover:bg-brand-orange-hover text-white shadow-sm transition-all"
-        >
-          {copied ? "✓ 已複製" : "複製範例網址"}
-        </button>
-      </div>
-      <ul className="text-[11px] sm:text-xs font-semibold text-brand-muted space-y-1.5">
-        <li>
-          <code className="font-mono text-brand-dark">utm_source</code>：流量平台（facebook 或 instagram）
-        </li>
-        <li>
-          <code className="font-mono text-brand-dark">utm_medium</code>：自然貼文
-          <code className="font-mono text-brand-dark mx-1">organic_social</code>
-          或付費廣告
-          <code className="font-mono text-brand-dark ml-1">paid_social</code>
-        </li>
-        <li>
-          <code className="font-mono text-brand-dark">utm_campaign</code>：行銷活動名稱
-        </li>
-        <li>
-          <code className="font-mono text-brand-dark">utm_content</code>：個別貼文名稱
-        </li>
-      </ul>
-    </div>
-  );
-}
-
-// 單一社群來源的導流分析（Facebook / Instagram 共用）
-function SourceSection({
-  name,
-  short,
-  icon,
-  s,
-  rangeLabel,
-}: {
-  name: string;
-  short: string;
-  icon: string;
-  s: FacebookAnalytics;
-  rangeLabel: string;
-}) {
-  return (
-    <div className="space-y-4 sm:space-y-6">
-      <div className="flex flex-wrap items-center gap-2 pt-2">
-        <h2 className="text-base font-black text-brand-dark flex items-center gap-1.5">
-          <span>{icon}</span> {name} 導流分析
-        </h2>
-        <span className="text-[11px] font-bold text-brand-muted bg-white border border-brand-border rounded-full px-2.5 py-1">
-          {rangeLabel}
-        </span>
-      </div>
-
       {!s.hasUtm && <NoUtmNotice name={name} />}
-
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
-        <StatCard
-          label={`${short} 導入工作階段`}
-          value={s.sessions}
-          accent="text-indigo-600"
-          icon="🚪"
-          hint={
-            short === "FB"
-              ? "來源含 facebook / m.facebook.com / l.facebook.com / lm.facebook.com / Meta 廣告等"
-              : "來源含 instagram / l.instagram.com / ig"
-          }
-        />
-        <StatCard
-          label={`${short} 自然流量`}
-          value={s.organicSessions}
-          accent="text-teal-600"
-          icon="🌱"
-          hint={`utm_medium=organic_social，或無 UTM 的 ${name} referral`}
-        />
-        <StatCard
-          label={`${short} 付費流量`}
-          value={s.paidSessions}
-          accent="text-rose-600"
-          icon="💰"
-          hint="utm_medium=paid_social / cpc 等付費媒介"
-        />
-        <StatCard
-          label={`${short} 導入後詢價數`}
-          value={s.inquiries}
-          accent="text-brand-orange"
-          icon="📮"
-          hint="submit_inquiry（詢價成功送出後才計）"
-        />
+        <StatCard label={`${short} 導入工作階段`} value={s.sessions.toLocaleString()} accent="text-indigo-600" icon="🚪" />
+        <StatCard label={`${short} 自然／付費`} value={`${s.organicSessions}／${s.paidSessions}`} accent="text-teal-600" icon="🌱" hint="utm_medium 分類；無 UTM 的 referral 視為自然" />
+        <StatCard label={`${short} 詢價轉換率`} value={formatPct(s.conversionRate)} accent="text-brand-orange" icon="🎯" hint="有詢價的工作階段 ÷ 導入工作階段（同為工作階段口徑）；無導入流量顯示 —" />
+        <StatCard label={`${short} 事件數（試算／LINE／詢價）`} value={`${s.calculatePrice}／${s.lineClicks}／${s.inquiries}`} accent="text-purple-600" icon="🧮" hint="事件次數，同一人可重複計算" />
       </div>
-
-      <div className="grid grid-cols-3 gap-3 sm:gap-4">
-        <StatCard
-          label={`${short} 詢價轉換率`}
-          value={s.conversionRate}
-          display={formatPct(s.conversionRate)}
-          accent="text-brand-orange"
-          icon="🎯"
-          hint={`${short} 導入詢價數 ÷ ${short} 導入工作階段 × 100%（工作階段為 0 時顯示 0%）`}
-        />
-        <StatCard
-          label={`${short} 導入後 LINE 點擊`}
-          value={s.lineClicks}
-          accent="text-green-600"
-          icon="💬"
-        />
-        <StatCard
-          label={`${short} 導入後試算次數`}
-          value={s.calculatePrice}
-          accent="text-purple-600"
-          icon="🧮"
-        />
-      </div>
-
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 sm:gap-6">
         <FbTable
           title={`${name} 熱門活動 Top 5`}
           icon="🏅"
           headers={["活動名稱（utm_campaign）", "工作階段", "詢價", "轉換率"]}
-          rows={s.topCampaigns.map((c) => ({
-            name: c.name,
-            cells: [
-              c.sessions.toLocaleString(),
-              c.inquiries.toLocaleString(),
-              formatPct(c.conversionRate),
-            ],
-          }))}
+          rows={s.topCampaigns.map((c) => ({ name: c.name, cells: [c.sessions.toLocaleString(), c.inquiries.toLocaleString(), formatPct(c.conversionRate)] }))}
           emptyText={`尚無帶 utm_campaign 的 ${name} 流量`}
         />
         <FbTable
           title={`${name} 熱門貼文 Top 5`}
           icon="📝"
           headers={["貼文名稱（utm_content）", "工作階段", "詢價", "LINE"]}
-          rows={s.topContents.map((c) => ({
-            name: c.name,
-            cells: [
-              c.sessions.toLocaleString(),
-              c.inquiries.toLocaleString(),
-              c.lineClicks.toLocaleString(),
-            ],
-          }))}
+          rows={s.topContents.slice(0, 5).map((c) => ({ name: c.name, cells: [c.sessions.toLocaleString(), c.inquiries.toLocaleString(), c.lineClicks.toLocaleString()] }))}
           emptyText={`尚無帶 utm_content 的 ${name} 流量`}
         />
         <FbTrendChart name={name} trend={s.trend} />
-        <RankList
-          title={`${name} 來源明細`}
-          icon="🔍"
-          rows={s.sources.map((x) => ({ label: x.source, value: x.sessions }))}
-          emptyText={`尚無 ${name} 導入流量`}
-        />
+        <RankList title={`${name} 來源明細`} icon="🔍" rows={s.sources.map((x) => ({ label: x.source, value: x.sessions }))} emptyText={`尚無 ${name} 導入流量`} />
       </div>
     </div>
   );
 }
 
+function HealthList({ issues }: { issues: HealthIssue[] }) {
+  if (!issues.length) return <p className="text-xs font-semibold text-emerald-700">✓ 目前沒有需要處理的數據問題。</p>;
+  const icon = { error: "⛔", warn: "⚠️", info: "ℹ️" } as const;
+  return (
+    <ul className="space-y-2">
+      {issues.map((h) => (
+        <li key={h.id} className="text-xs font-semibold text-brand-dark">
+          <span className="mr-1">{icon[h.level]}</span>
+          <span className="font-black">{h.title}</span>
+          <span className="block text-brand-muted pl-5">{h.detail}</span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 function AnalyticsPanel() {
+  const social = useSocialStore();
   const [loading, setLoading] = useState(true);
   const [resp, setResp] = useState<ApiResponse | null>(null);
-  const [fetchError, setFetchError] = useState(false);
+  const [fetchError, setFetchError] = useState("");
   const [range, setRange] = useState<RangeKey>("7d");
+  const today = taipeiDate();
+  const [custom, setCustom] = useState({ start: "", end: "" });
+  const [report, setReport] = useState("");
+  const [reportBusy, setReportBusy] = useState(false);
+  const [copied, setCopied] = useState(false);
+
+  const query = (r: RangeKey, c: { start: string; end: string }, refresh = false) =>
+    `/api/admin/analytics/cutepoint?range=${r}${r === "custom" ? `&start=${c.start}&end=${c.end}` : ""}${refresh ? "&refresh=1" : ""}`;
 
   // 注意：所有 setState 都在 await 之後，避免 effect 內同步 setState（react-hooks/set-state-in-effect）
-  const load = useCallback(async (r: RangeKey) => {
+  const load = useCallback(async (url: string) => {
     try {
-      const res = await fetch(`/api/admin/analytics/cutepoint?range=${r}`, {
-        headers: { "x-admin-key": getAdminKey() },
-      });
+      const res = await fetch(url, { headers: { "x-admin-key": getAdminKey() } });
       if (res.ok) {
-        const json = (await res.json()) as ApiResponse;
-        setResp(json);
-        setFetchError(false);
+        setResp((await res.json()) as ApiResponse);
+        setFetchError("");
       } else {
-        setFetchError(true);
+        setFetchError(res.status === 401 ? "登入已逾時，請重新整理頁面後再登入" : `後台 API 回應 ${res.status}`);
       }
     } catch (e) {
       console.error("Failed to load analytics", e);
-      setFetchError(true);
+      setFetchError("連線後台 API 失敗");
     } finally {
       setLoading(false);
     }
@@ -537,29 +377,76 @@ function AnalyticsPanel() {
 
   const reload = () => {
     setLoading(true);
-    setFetchError(false);
-    load(range);
+    setFetchError("");
+    load(query(range, custom, true));
   };
 
   const changeRange = (r: RangeKey) => {
+    if (r === "custom") {
+      setRange("custom");
+      if (!custom.start) setCustom({ start: resolvePeriod("7d").start, end: today });
+      return;
+    }
     if (r === range) return;
     setRange(r);
     setLoading(true);
-    setFetchError(false);
-    load(r);
+    setFetchError("");
+    load(query(r, custom));
+  };
+
+  const applyCustom = () => {
+    if (!custom.start || !custom.end || custom.start > custom.end) {
+      setFetchError("自訂期間的開始日不可晚於結束日");
+      return;
+    }
+    setLoading(true);
+    setFetchError("");
+    load(query("custom", custom));
   };
 
   useEffect(() => {
     // load 內的 setState 皆在 await 之後（非同步），此規則為誤判
     // eslint-disable-next-line react-hooks/set-state-in-effect
-    load("7d");
+    load("/api/admin/analytics/cutepoint?range=7d");
   }, [load]);
 
   const data = resp?.data ?? null;
-  const rangeLabel = RANGE_OPTIONS.find((o) => o.key === range)?.label ?? "近 7 天";
-  const fb = data?.facebook ?? null;
-  const ig = data?.instagram ?? null;
-  const trendMax = data ? Math.max(...data.trend.map((t) => t.views), 1) : 1;
+  const apiStatus: ApiStatus = fetchError && !data ? "error" : resp?.status ?? "error";
+  const period = data?.period ?? resp?.period ?? resolvePeriod(range, custom);
+  const noData = !!data && data.totals.sessions === 0 && data.totals.users === 0 && data.totals.pageViews === 0;
+  const v = (n: number) => (noData ? "—" : n.toLocaleString());
+
+  const health = buildHealth(data, { apiStatus, lastSuccessAt: resp?.lastSuccessAt, csvLastImport: social.lastImportDate });
+  const periodPosts = social.posts.filter((p) => p.at.slice(0, 10) >= period.start && p.at.slice(0, 10) <= period.end);
+  // 建議用的格式比較：取貼文較多的那個平台（FB 與 IG 指標定義不同，不混算）
+  const pf = social.posts.filter((p) => p.platform === "FB").length >= social.posts.filter((p) => p.platform === "IG").length ? "FB" : "IG";
+  const matureOfPf = social.posts.filter((p) => p.platform === pf && isMature(p));
+  const reel = groupStat(matureOfPf.filter((p) => p.format === "Reel"));
+  const image = groupStat(matureOfPf.filter((p) => p.format === "圖片" || p.format === "多圖"));
+  const insights = data ? buildInsights({ a: data, reel, image }) : null;
+
+  const makeReport = async () => {
+    setReportBusy(true);
+    setReport("");
+    try {
+      const res = await fetch("/api/admin/analytics/cutepoint?range=weekly", { headers: { "x-admin-key": getAdminKey() } });
+      const json = (await res.json()) as ApiResponse;
+      if (!res.ok || !json.data) throw new Error(json.error || "GA4 無法取得上週資料");
+      const a = json.data;
+      const wk = social.posts
+        .filter((p) => p.at.slice(0, 10) >= a.period.start && p.at.slice(0, 10) <= a.period.end)
+        .sort((x, y) => (primaryRatio(y) ?? -1) - (primaryRatio(x) ?? -1));
+      const h = buildHealth(a, { apiStatus: json.status, lastSuccessAt: json.lastSuccessAt, csvLastImport: social.lastImportDate });
+      setReport(buildWeeklyReport({ a, reel, image, health: h, topPosts: wk }));
+    } catch (e) {
+      setReport(`週報產生失敗：${e instanceof Error ? e.message : "未知錯誤"}`);
+    } finally {
+      setReportBusy(false);
+    }
+  };
+
+  const issuesCount = health.filter((h) => h.level !== "info").length;
+  const updatedAt = data ? new Date(data.fetchedAt).toLocaleString("zh-TW", { hour12: false, timeZone: TZ }) : null;
 
   return (
     <div className="w-full py-8 sm:py-12 bg-[#F3F4F6] min-h-screen flex-grow overflow-x-hidden">
@@ -568,26 +455,12 @@ function AnalyticsPanel() {
         <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 bg-white p-5 sm:p-6 rounded-3xl border border-brand-border shadow-sm">
           <div className="flex items-center gap-3 min-w-0">
             <div className="relative w-12 h-12 shrink-0 overflow-hidden rounded-xl bg-white border border-brand-border p-1 flex items-center justify-center shadow-sm">
-              <Image
-                src="/assets/logo.png"
-                alt="Logo"
-                width={40}
-                height={40}
-                className="object-contain"
-              />
+              <Image src="/assets/logo.png" alt="Logo" width={40} height={40} className="object-contain" />
             </div>
             <div className="min-w-0">
-              <h1 className="text-lg sm:text-xl font-bold text-brand-dark">
-                GA 數據 — 萌點網站分析
-              </h1>
+              <h1 className="text-lg sm:text-xl font-bold text-brand-dark">GA 數據 — 萌點網站分析</h1>
               <p className="text-[11px] sm:text-xs text-brand-muted font-medium">
-                資料來源：Google Analytics 4（每小時更新一次）
-                {data && (
-                  <span className="ml-2 text-gray-400">
-                    更新時間：
-                    {new Date(data.fetchedAt).toLocaleString("zh-TW", { hour12: false })}
-                  </span>
-                )}
+                資料來源：Google Analytics 4（台北時間，每小時更新一次）
               </p>
             </div>
           </div>
@@ -608,214 +481,327 @@ function AnalyticsPanel() {
           </div>
         </div>
 
-        {/* 主指標：貼文觸及率（獨立於 GA4，GA 失敗也能看） */}
-        <PostReach />
-
-        {/* 日期範圍選擇 */}
-        <div className="bg-white p-2 rounded-2xl border border-brand-border shadow-sm inline-flex flex-wrap gap-1">
-          {RANGE_OPTIONS.map((o) => (
-            <button
-              key={o.key}
-              onClick={() => changeRange(o.key)}
-              disabled={loading}
-              className={`px-4 py-2 rounded-xl text-xs font-bold transition-all disabled:opacity-60 ${
-                range === o.key
-                  ? "bg-brand-orange text-white shadow-sm"
-                  : "text-brand-muted hover:bg-gray-50"
-              }`}
-            >
-              {o.label}
-            </button>
-          ))}
+        {/* 日期選擇 + 數據狀態 */}
+        <div className="space-y-3">
+          <div className="bg-white p-2 rounded-2xl border border-brand-border shadow-sm inline-flex flex-wrap gap-1">
+            {RANGE_OPTIONS.map((o) => (
+              <button
+                key={o.key}
+                onClick={() => changeRange(o.key)}
+                disabled={loading}
+                className={`px-4 py-2 rounded-xl text-xs font-bold transition-all disabled:opacity-60 ${
+                  range === o.key ? "bg-brand-orange text-white shadow-sm" : "text-brand-muted hover:bg-gray-50"
+                }`}
+              >
+                {o.label}
+              </button>
+            ))}
+          </div>
+          {range === "custom" && (
+            <div className="flex flex-wrap items-end gap-2 text-[11px] font-bold text-brand-muted">
+              <label className="space-y-1">
+                開始日
+                <input type="date" max={today} value={custom.start} onChange={(e) => setCustom({ ...custom, start: e.target.value })} className="block border border-brand-border rounded-lg px-2 py-1.5 text-xs bg-white" />
+              </label>
+              <label className="space-y-1">
+                結束日
+                <input type="date" max={today} value={custom.end} onChange={(e) => setCustom({ ...custom, end: e.target.value })} className="block border border-brand-border rounded-lg px-2 py-1.5 text-xs bg-white" />
+              </label>
+              <button onClick={applyCustom} disabled={loading} className="px-4 py-2 rounded-xl text-xs font-bold bg-brand-orange text-white shadow-sm disabled:opacity-60">
+                套用
+              </button>
+            </div>
+          )}
+          <p className="text-[11px] sm:text-xs font-semibold text-brand-muted leading-relaxed" aria-live="polite">
+            <span className={apiStatus === "ok" ? "text-emerald-700" : apiStatus === "stale" ? "text-amber-700" : "text-rose-700"}>
+              ● 數據狀態：{loading ? "載入中" : noData ? "尚無資料" : STATUS_TEXT[apiStatus]}
+            </span>
+            ｜統計日期：{fmtRange(period.start, period.end)}（{period.days} 天，台北時間
+            {period.provisional ? "，含今天，今日數據暫定" : ""}）
+            {updatedAt && `｜更新：${updatedAt}`}
+            {issuesCount > 0 && (
+              <a href="#data-check" className="ml-2 text-amber-700 underline">
+                ⚠ {issuesCount} 項數據提醒
+              </a>
+            )}
+          </p>
+          {fetchError && (
+            <p role="alert" className="text-xs font-bold text-rose-700">
+              {fetchError}
+            </p>
+          )}
         </div>
 
-        {/* Stale warning */}
-        {resp?.stale && (
-          <div className="bg-amber-50 border border-amber-200 text-amber-800 text-xs font-bold px-5 py-3 rounded-2xl">
-            ⚠️ 目前無法連線 GA4，以下顯示的是上一次成功取得的快取數據。
-          </div>
-        )}
-
-        {loading ? (
-          <div className="bg-white rounded-3xl border border-brand-border shadow-sm p-16 sm:p-20 text-center text-xs text-gray-400">
-            <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-brand-orange mx-auto mb-4" />
-            正在載入 GA 數據...
-          </div>
-        ) : resp && !resp.configured ? (
-          /* 尚未設定 GA env — 明確列出缺少哪些變數 */
-          <div className="bg-white rounded-3xl border border-brand-border shadow-sm p-10 sm:p-16 text-center space-y-3">
-            <span className="text-4xl block">📊</span>
-            <h2 className="text-base font-black text-brand-dark">GA 數據尚未設定</h2>
-            <p className="text-xs text-brand-muted font-semibold leading-relaxed">
-              請在 Vercel 專案設定以下環境變數後重新部署：
-            </p>
-            <div className="flex flex-wrap justify-center gap-2">
-              {(resp.missingEnv && resp.missingEnv.length > 0
-                ? resp.missingEnv
-                : [
-                    "GA4_PROPERTY_ID_CUTEPOINT",
-                    "GOOGLE_ANALYTICS_CLIENT_EMAIL",
-                    "GOOGLE_ANALYTICS_PRIVATE_KEY",
-                  ]
-              ).map((k) => (
-                <code
-                  key={k}
-                  className="font-mono text-[11px] bg-red-50 border border-red-200 text-red-700 rounded px-2 py-1 break-all"
-                >
-                  {k}
-                </code>
-              ))}
+        {/* ===== 1. 本週經營摘要 ===== */}
+        <Section n={1} title="本週經營摘要" sub={`${period.label}，與上一期同長度比較`}>
+          {resp?.stale && (
+            <div className="bg-amber-50 border border-amber-200 text-amber-800 text-xs font-bold px-5 py-3 rounded-2xl">
+              ⚠️ 目前無法連線 GA4，以下顯示的是上次成功取得的資料
+              {resp.lastSuccessAt ? `（${new Date(resp.lastSuccessAt).toLocaleString("zh-TW", { hour12: false, timeZone: TZ })}）` : ""}。
             </div>
-            <p className="text-[11px] text-gray-400 font-semibold">
-              另外前台追蹤需設定 NEXT_PUBLIC_GA_ID_CUTEPOINT。
-            </p>
-          </div>
-        ) : !data ? (
-          /* GA4 失敗且無快取 / API 錯誤 */
-          <div className="bg-white rounded-3xl border border-brand-border shadow-sm p-10 sm:p-16 text-center space-y-3">
-            <span className="text-4xl block">😿</span>
-            <h2 className="text-base font-black text-brand-dark">暫時無法取得 GA 數據</h2>
-            <p className="text-xs text-brand-muted font-semibold">
-              {fetchError
-                ? "連線後台 API 失敗，請稍後再試。"
-                : "GA4 連線失敗且目前沒有快取數據，請稍後再試。"}
-            </p>
-            <button
-              onClick={reload}
-              className="px-5 py-2.5 rounded-full text-xs font-bold bg-brand-orange hover:bg-brand-orange-hover text-white shadow-sm transition-all"
-            >
-              重新載入
-            </button>
-          </div>
-        ) : (
-          <>
-            {/* 上方統計卡片 */}
-            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
-              <StatCard
-                label="今日使用者"
-                value={data.todayUsers}
-                accent="text-brand-dark"
-                icon="👤"
-              />
-              <StatCard
-                label={`${rangeLabel}使用者`}
-                value={data.users}
-                accent="text-blue-600"
-                icon="👥"
-              />
-              <StatCard
-                label={`${rangeLabel}瀏覽量`}
-                value={data.pageViews}
-                accent="text-emerald-600"
-                icon="👀"
-              />
-              <StatCard
-                label={`詢價送出數（${rangeLabel}）`}
-                value={data.submitInquiry}
-                accent="text-brand-orange"
-                icon="📮"
-              />
+          )}
+          {loading ? (
+            <div className="bg-white rounded-3xl border border-brand-border shadow-sm p-16 text-center text-xs text-gray-400">
+              <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-brand-orange mx-auto mb-4" />
+              正在載入 GA 數據...
             </div>
-
-            {/* 事件統計卡片 */}
-            <div className="grid grid-cols-3 gap-3 sm:gap-4">
-              <StatCard
-                label={`試算次數（${rangeLabel}）`}
-                value={data.calculatePrice}
-                accent="text-purple-600"
-                icon="🧮"
-              />
-              <StatCard
-                label={`LINE 點擊數（${rangeLabel}）`}
-                value={data.clickLine}
-                accent="text-green-600"
-                icon="💬"
-              />
-              <StatCard
-                label={`FB 點擊數（${rangeLabel}）`}
-                value={data.clickFacebook}
-                accent="text-indigo-600"
-                icon="👍"
-              />
+          ) : resp && !resp.configured ? (
+            <div className="bg-white rounded-3xl border border-brand-border shadow-sm p-10 sm:p-16 text-center space-y-3">
+              <span className="text-4xl block">📊</span>
+              <h3 className="text-base font-black text-brand-dark">GA 數據尚未設定</h3>
+              <p className="text-xs text-brand-muted font-semibold">請在 Vercel 專案設定以下環境變數後重新部署：</p>
+              <div className="flex flex-wrap justify-center gap-2">
+                {(resp.missingEnv?.length ? resp.missingEnv : ["GA4_PROPERTY_ID_CUTEPOINT", "GOOGLE_ANALYTICS_CLIENT_EMAIL", "GOOGLE_ANALYTICS_PRIVATE_KEY"]).map((k) => (
+                  <code key={k} className="font-mono text-[11px] bg-red-50 border border-red-200 text-red-700 rounded px-2 py-1 break-all">
+                    {k}
+                  </code>
+                ))}
+              </div>
+              <p className="text-[11px] text-gray-400 font-semibold">另外前台追蹤需設定 NEXT_PUBLIC_GA_ID_CUTEPOINT。</p>
             </div>
+          ) : !data ? (
+            <div className="bg-white rounded-3xl border border-brand-border shadow-sm p-10 sm:p-16 text-center space-y-3">
+              <span className="text-4xl block">😿</span>
+              <h3 className="text-base font-black text-brand-dark">GA4 更新失敗，沒有可用的快取資料</h3>
+              <p className="text-xs text-brand-muted font-semibold">這不代表流量是 0。請稍後重新載入；持續失敗請展開下方「數據檢查」。</p>
+              <button onClick={reload} className="px-5 py-2.5 rounded-full text-xs font-bold bg-brand-orange hover:bg-brand-orange-hover text-white shadow-sm transition-all">
+                重新載入
+              </button>
+            </div>
+          ) : (
+            <>
+              {noData && (
+                <div className="bg-sky-50 border border-sky-200 text-sky-800 text-xs font-bold px-5 py-3 rounded-2xl">
+                  此期間 GA4 還沒有任何資料（可能是尚在處理或確實沒有流量），以下以「—」表示，不是 0。
+                </div>
+              )}
+              <div className="grid grid-cols-2 lg:grid-cols-5 gap-3 sm:gap-4">
+                <StatCard label="網站使用者" value={v(data.totals.users)} accent="text-blue-600" icon="👥" delta={<Delta cur={data.totals.users} prev={data.prev.users} />} />
+                <StatCard label="網站瀏覽量" value={v(data.totals.pageViews)} accent="text-emerald-600" icon="👀" delta={<Delta cur={data.totals.pageViews} prev={data.prev.pageViews} />} />
+                <StatCard label="不重複試算人數" value={v(data.totals.calc.users)} accent="text-purple-600" icon="🧮" hint="有至少一次試算的使用者；試算總次數在「更多指標」" delta={<Delta cur={data.totals.calc.users} prev={data.prev.calc.users} />} />
+                <StatCard label="LINE 點擊" value={v(data.totals.line.events)} accent="text-green-600" icon="💬" hint="點擊不等於實際詢問" delta={<Delta cur={data.totals.line.events} prev={data.prev.line.events} />} />
+                <StatCard label="正式詢價" value={v(data.totals.inquiry.events)} accent="text-brand-orange" icon="📮" hint="詢價成功送出後才計" delta={<Delta cur={data.totals.inquiry.events} prev={data.prev.inquiry.events} />} />
+              </div>
 
-            {/* ===== 社群導流分析 ===== */}
-            {fb && <SourceSection name="Facebook" short="FB" icon="📣" s={fb} rangeLabel={rangeLabel} />}
-            {ig && <SourceSection name="Instagram" short="IG" icon="📸" s={ig} rangeLabel={rangeLabel} />}
-            <UtmGuide />
+              <details className="bg-white rounded-3xl border border-brand-border shadow-sm p-5 sm:p-6">
+                <summary className="text-sm font-extrabold text-brand-dark cursor-pointer">更多指標、轉換漏斗與流量來源</summary>
+                <div className="mt-4 space-y-5">
+                  <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+                    <StatCard label="今日使用者" value={data.todayUsers.toLocaleString()} accent="text-brand-dark" icon="👤" hint="今天（暫定）" />
+                    <StatCard label="工作階段" value={v(data.totals.sessions)} accent="text-indigo-600" icon="🚪" />
+                    <StatCard
+                      label="試算總次數"
+                      value={v(data.totals.calc.events)}
+                      accent="text-purple-600"
+                      icon="🔢"
+                      hint="同一人改規格會重複計次"
+                      delta={data.totals.calc.users ? `平均每人 ${(data.totals.calc.events / data.totals.calc.users).toFixed(1)} 次` : undefined}
+                    />
+                    <StatCard label="後端詢價單數" value={data.backendInquiries === null ? "未取得" : data.backendInquiries.toLocaleString()} accent="text-rose-600" icon="🗂️" hint="後端確認成功建立的詢價單（以台北日期計）" />
+                  </div>
 
-            {/* ===== 全站數據 ===== */}
-            <h2 className="text-base font-black text-brand-dark flex items-center gap-1.5 pt-2">
-              <span>🌐</span> 全站數據
-            </h2>
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 sm:gap-6">
-              <RankList
-                title={`熱門頁面 Top 5（${rangeLabel}）`}
-                icon="🔥"
-                rows={data.topPages.map((p) => ({ label: p.path, value: p.views }))}
-                emptyText="尚無頁面瀏覽數據"
-              />
-              <RankList
-                title={`事件排行 Top 10（${rangeLabel}）`}
-                icon="🏆"
-                rows={data.topEvents.map((e) => ({
-                  label: eventLabels[e.name] ? `${eventLabels[e.name]}（${e.name}）` : e.name,
-                  value: e.count,
-                }))}
-                emptyText="尚無事件數據"
-              />
-              <RankList
-                title={`流量來源 Top 5（${rangeLabel}）`}
-                icon="🚏"
-                rows={data.sources.map((s) => ({ label: s.source, value: s.sessions }))}
-                emptyText="尚無流量來源數據"
-              />
-
-              {/* 每日趨勢 */}
-              <div className="bg-white rounded-3xl border border-brand-border shadow-sm p-5 sm:p-6 min-w-0">
-                <h3 className="text-sm font-extrabold text-brand-dark mb-4 flex items-center gap-1.5">
-                  <span>📈</span> {rangeLabel}趨勢
-                </h3>
-                {data.trend.length === 0 ? (
-                  <p className="text-xs text-gray-400 font-semibold py-6 text-center">
-                    尚無趨勢數據
-                  </p>
-                ) : (
-                  <>
-                    <div className="overflow-x-auto -mx-1 px-1">
-                      <div
-                        className="flex items-end gap-2 h-40"
-                        style={{ minWidth: `${Math.max(data.trend.length * 36, 280)}px` }}
-                      >
-                        {data.trend.map((t) => (
-                          <div
-                            key={t.date}
-                            className="flex-1 flex flex-col items-center gap-1 h-full justify-end min-w-[28px]"
-                            title={`${formatGaDate(t.date)}：${t.views.toLocaleString()} 瀏覽 / ${t.users.toLocaleString()} 使用者`}
-                          >
-                            <span className="text-[9px] font-bold text-brand-muted">
-                              {t.views.toLocaleString()}
-                            </span>
-                            <div
-                              className="w-full max-w-10 bg-brand-orange/70 hover:bg-brand-orange rounded-t-lg transition-colors"
-                              style={{ height: `${Math.max((t.views / trendMax) * 100, 3)}%` }}
-                            />
-                            <span className="text-[9px] font-bold text-gray-400 whitespace-nowrap">
-                              {formatGaDate(t.date)}
-                            </span>
-                          </div>
-                        ))}
-                      </div>
+                  <div>
+                    <h3 className="text-xs font-black text-brand-dark mb-2">轉換漏斗（工作階段）</h3>
+                    <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 text-center">
+                      {[
+                        ["進站", data.funnel.sessions],
+                        ["看過商品／作品", data.funnel.productSessions],
+                        ["進入試算頁", data.funnel.calcPageSessions],
+                        ["有效試算", data.funnel.calcSessions],
+                        ["點 LINE 或詢價", data.funnel.ctaSessions],
+                      ].map(([label, n], i) => (
+                        <div key={label as string} className="rounded-2xl bg-gray-50 border border-gray-200 p-3">
+                          <div className="text-[10px] font-bold text-brand-muted">{label}</div>
+                          <div className="text-lg font-black text-brand-dark">{noData ? "—" : (n as number).toLocaleString()}</div>
+                          <div className="text-[10px] font-semibold text-brand-muted">{i === 0 ? "" : formatPct(rate(n as number, data.funnel.sessions))}</div>
+                        </div>
+                      ))}
                     </div>
-                    <p className="text-[10px] text-brand-muted font-semibold mt-3 text-center">
-                      柱高 = 每日瀏覽量（滑鼠移入可見使用者數）
+                    <p className="text-[10px] font-semibold text-brand-muted mt-2 leading-relaxed">
+                      各步驟都是同一統計期間的「工作階段數」，百分比＝該步驟 ÷ 進站，彼此不一定是同一批人依序走完。點 LINE 不等於實際詢問；實際詢問與成交請看 CRM。
                     </p>
-                  </>
-                )}
+                  </div>
+
+                  <RankList title="流量來源分類（工作階段）" icon="🧭" rows={data.channels.map((c) => ({ label: c.label, value: c.sessions }))} emptyText="尚無來源資料" />
+                </div>
+              </details>
+            </>
+          )}
+        </Section>
+
+        {/* ===== 2. FB、IG 成效比較 ===== */}
+        <Section n={2} title="FB、IG 成效比較" sub="貼文數據來自匯入的 CSV；導流數據來自 GA4">
+          <SocialImport api={social} />
+          <PostHelper />
+          <details className="bg-white rounded-3xl border border-brand-border shadow-sm">
+            <summary className="px-5 py-3 text-xs font-extrabold text-brand-muted cursor-pointer">進階：手動產生 UTM 網址</summary>
+            <div className="p-2 sm:p-3">
+              <UtmBuilder />
+            </div>
+          </details>
+          <PlatformCompare a={data} api={social} period={period} />
+        </Section>
+
+        {/* ===== 3. 熱門貼文與短影音 ===== */}
+        <Section n={3} title="熱門貼文與短影音" sub="本期 Top 5，點貼文看詳細成效與原始網址">
+          <TopPosts a={data} api={social} period={period} />
+          <EpisodePanel a={data} api={social} />
+        </Section>
+
+        {/* ===== 4. 最佳發文時間 ===== */}
+        <Section n={4} title="最佳發文時間" sub="依發文時刻、星期、格式比較；樣本不足會標示">
+          <BestTime api={social} />
+        </Section>
+
+        {/* ===== 5. 本週改善建議 ===== */}
+        <Section n={5} title="本週改善建議" sub="規則自動產生，樣本不足不下絕對判斷">
+          {insights ? (
+            <div className="bg-white rounded-3xl border border-brand-border shadow-sm p-5 sm:p-6 space-y-3">
+              <h3 className="text-xs font-black text-brand-dark">下週三項優先行動</h3>
+              <ol className="list-decimal pl-5 space-y-1.5 text-sm font-semibold text-brand-dark">
+                {insights.actions.map((x) => (
+                  <li key={x}>{x}</li>
+                ))}
+              </ol>
+              <details>
+                <summary className="text-[11px] font-bold text-brand-muted cursor-pointer">本週做得好／需要改善</summary>
+                <div className="mt-2 grid sm:grid-cols-2 gap-4 text-xs font-semibold text-brand-dark">
+                  <div>
+                    <p className="font-black text-emerald-700 mb-1">做得好</p>
+                    {insights.good.length ? <ul className="list-disc pl-5 space-y-1">{insights.good.map((x) => <li key={x}>{x}</li>)}</ul> : <p className="text-gray-400">暫無</p>}
+                  </div>
+                  <div>
+                    <p className="font-black text-rose-700 mb-1">需要改善</p>
+                    {insights.improve.length ? <ul className="list-disc pl-5 space-y-1">{insights.improve.map((x) => <li key={x}>{x}</li>)}</ul> : <p className="text-gray-400">暫無</p>}
+                  </div>
+                </div>
+              </details>
+              <div className="pt-1">
+                <button onClick={makeReport} disabled={reportBusy} className="px-4 py-2 rounded-xl text-xs font-bold bg-white hover:bg-gray-50 border border-gray-300 text-gray-700 shadow-sm disabled:opacity-50">
+                  {reportBusy ? "產生中…" : "產生上週週報（最近 7 個完整日）"}
+                </button>
+              </div>
+              {report && (
+                <div className="space-y-2">
+                  <textarea readOnly value={report} rows={14} className="w-full text-[11px] font-mono border border-gray-200 rounded-xl p-3 bg-gray-50" />
+                  <button
+                    onClick={async () => {
+                      try {
+                        await navigator.clipboard.writeText(report);
+                        setCopied(true);
+                        setTimeout(() => setCopied(false), 2500);
+                      } catch {
+                        /* 剪貼簿不可用時可手動全選複製 */
+                      }
+                    }}
+                    className="px-3 py-1.5 rounded-full text-[11px] font-bold bg-brand-orange text-white shadow-sm"
+                  >
+                    {copied ? "✓ 已複製" : "複製週報"}
+                  </button>
+                </div>
+              )}
+            </div>
+          ) : (
+            <p className="text-xs text-gray-400 font-semibold bg-white rounded-3xl border border-brand-border p-6 text-center">GA4 資料取得後才會產生建議</p>
+          )}
+        </Section>
+
+        {/* ===== 進階與原始數據（預設收合）===== */}
+        <details className="bg-white rounded-3xl border border-brand-border shadow-sm p-5 sm:p-6">
+          <summary className="text-sm font-extrabold text-brand-dark cursor-pointer">進階分析與原始數據</summary>
+          {data && (
+            <div className="mt-4 space-y-6">
+              <SourceSection name="Facebook" short="FB" icon="📣" s={data.facebook} />
+              <SourceSection name="Instagram" short="IG" icon="📸" s={data.instagram} />
+              <h3 className="text-sm font-black text-brand-dark pt-2">🌐 全站數據</h3>
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 sm:gap-6">
+                <RankList title="熱門頁面 Top 5" icon="🔥" rows={data.topPages.map((p) => ({ label: p.path, value: p.views }))} emptyText="尚無頁面瀏覽數據" />
+                <RankList
+                  title="事件排行 Top 10"
+                  icon="🏆"
+                  rows={data.topEvents.map((e) => ({ label: eventLabels[e.name] ? `${eventLabels[e.name]}（${e.name}）` : e.name, value: e.count }))}
+                  emptyText="尚無事件數據"
+                />
+                <RankList title="原始流量來源 Top 5（GA4 sessionSource）" icon="🚏" rows={data.sources.map((s) => ({ label: s.source, value: s.sessions }))} emptyText="尚無流量來源數據" />
+                <div className="bg-white rounded-3xl border border-brand-border shadow-sm p-5 sm:p-6 min-w-0">
+                  <h3 className="text-sm font-extrabold text-brand-dark mb-4 flex items-center gap-1.5">
+                    <span>📈</span> 每日趨勢
+                  </h3>
+                  <div className="overflow-x-auto -mx-1 px-1">
+                    <div className="flex items-end gap-2 h-40" style={{ minWidth: `${Math.max(data.trend.length * 36, 280)}px` }}>
+                      {(() => {
+                        const max = Math.max(...data.trend.map((t) => t.views), 1);
+                        return data.trend.map((t) => {
+                          const prov = data.period.provisional && t.date === today.replace(/-/g, "");
+                          return (
+                            <div key={t.date} className="flex-1 flex flex-col items-center gap-1 h-full justify-end min-w-[28px]" title={`${formatGaDate(t.date)}：${t.views.toLocaleString()} 瀏覽 / ${t.users.toLocaleString()} 使用者${prov ? "（暫定）" : ""}`}>
+                              <span className="text-[9px] font-bold text-brand-muted">{t.views.toLocaleString()}</span>
+                              <div className={`w-full max-w-10 rounded-t-lg ${prov ? "bg-brand-orange/30 border border-dashed border-brand-orange" : "bg-brand-orange/70"}`} style={{ height: `${Math.max((t.views / max) * 100, 3)}%` }} />
+                              <span className="text-[9px] font-bold text-gray-400 whitespace-nowrap">{formatGaDate(t.date)}{prov ? "*" : ""}</span>
+                            </div>
+                          );
+                        });
+                      })()}
+                    </div>
+                  </div>
+                  <p className="text-[10px] text-brand-muted font-semibold mt-3 text-center">柱高＝每日瀏覽量；沒有流量的日子以 0 補齊；* 為今日暫定</p>
+                </div>
               </div>
             </div>
-          </>
-        )}
+          )}
+          {!data && <p className="mt-3 text-xs text-gray-400 font-semibold">GA4 資料取得後才會顯示。</p>}
+        </details>
+
+        {/* ===== 數據檢查 ===== */}
+        <details id="data-check" open={issuesCount > 0} className="bg-white rounded-3xl border border-brand-border shadow-sm p-5 sm:p-6">
+          <summary className="text-sm font-extrabold text-brand-dark cursor-pointer">
+            數據檢查{issuesCount > 0 ? `（${issuesCount} 項提醒）` : ""}
+          </summary>
+          <div className="mt-4 space-y-5">
+            <HealthList issues={health} />
+            {resp?.error && (
+              <p className="text-[11px] font-mono text-rose-700 break-all">GA4 錯誤訊息：{resp.error}</p>
+            )}
+            {data && (
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 text-xs font-semibold text-brand-dark">
+                <div className="space-y-1">
+                  <h4 className="font-black">UTM 品質（FB／IG 導入）</h4>
+                  <p>社群導入工作階段：{data.utmQuality.socialSessions}</p>
+                  <p>未標記活動（utm_campaign）：{data.utmQuality.noCampaign}</p>
+                  <p>未標記貼文（utm_content）：{data.utmQuality.noContent}</p>
+                  {data.utmQuality.campaigns.length > 0 && (
+                    <p className="text-brand-muted">活動：{data.utmQuality.campaigns.map((c) => `${c.name}（${c.sessions}）`).join("、")}</p>
+                  )}
+                  {data.utmQuality.oddMedium.length > 0 && (
+                    <p className="text-amber-700">非慣用 medium：{data.utmQuality.oddMedium.map((c) => `${c.label}（${c.sessions}）`).join("、")}</p>
+                  )}
+                </div>
+                <div className="space-y-1">
+                  <h4 className="font-black">資料範圍</h4>
+                  <p>GA4 資源時區：{data.timeZone ?? "未取得"}（要求 {TZ}）</p>
+                  <p>GA4 回傳日期數：{data.trendGaDays}／預期 {data.period.days}（沒有流量的日子 GA4 不回傳）</p>
+                  <p>進站網域：{data.hosts.length ? data.hosts.map((h) => `${h.host}（${h.sessions}）`).join("、") : "無"}</p>
+                  <p>GA4 詢價事件 {data.totals.inquiry.events}／後端詢價單 {data.backendInquiries === null ? "未取得" : data.backendInquiries}</p>
+                </div>
+              </div>
+            )}
+            {social.store.imports.length > 0 && (
+              <div className="text-[11px] font-semibold text-brand-muted">
+                <h4 className="font-black text-brand-dark text-xs mb-1">最近的 CSV 匯入</h4>
+                <ul className="space-y-0.5">
+                  {[...social.store.imports].reverse().slice(0, 5).map((i) => (
+                    <li key={i.at}>
+                      {new Date(i.at).toLocaleString("zh-TW", { hour12: false, timeZone: TZ })}｜{i.file}｜資料日期 {i.dataDate}｜新增 {i.added}／合併 {i.merged}／略過 {i.invalid}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+            {periodPosts.length === 0 && social.posts.length > 0 && (
+              <p className="text-[11px] font-semibold text-brand-muted">本期沒有發布任何已匯入的貼文。</p>
+            )}
+          </div>
+        </details>
       </div>
     </div>
   );

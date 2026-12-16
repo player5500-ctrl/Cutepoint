@@ -6,7 +6,8 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "eslint"
+    "lint": "eslint",
+    "check:analytics": "node --experimental-strip-types scripts/check-analytics.mjs"
   },
   "dependencies": {
     "@vercel/blob": "^2.4.0",

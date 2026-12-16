@@ -3,6 +3,7 @@
 import { useState, useEffect, useRef, useCallback, Suspense } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Image from "next/image";
+import Link from "next/link";
 import QChan from "@/components/QChan";
 import { safeTrackEvent } from "@/lib/analytics";
 import { LINE_URL } from "@/lib/site";
@@ -248,6 +249,7 @@ function CalculatorContent() {
     : `NT$${low.toLocaleString()}～${high.toLocaleString()}`;
 
   const [lineCopied, setLineCopied] = useState(false);
+  const [lineFallback, setLineFallback] = useState(""); // 剪貼簿不可用時，顯示可手動複製的試算摘要
 
   // ====== calculate_price 追蹤 ======
   // 觸發時機：使用者調整規格、試算結果穩定後（0.8 秒無再變動）才送出，
@@ -332,13 +334,19 @@ function CalculatorContent() {
     const summary = isBulkProject
       ? `Hi Q醬！我想詢問大量訂單：${productType}，尺寸 ${size}，數量 ${quantity}，想請你幫我專案報價，謝謝！`
       : `Hi Q醬！我用萌點3D網站試算好了：\n・產品：${productType}\n・尺寸：${size}\n・數量：${quantity}${isRelief ? "" : `\n・複雜度：${complexity}`}${addons ? `\n・加購：${addons}` : ""}\n・預估：${priceText}，約 ${days} 個工作天\n想進一步詢問，麻煩你囉！`;
-    try {
-      navigator.clipboard?.writeText(summary);
-      setLineCopied(true);
-      setTimeout(() => setLineCopied(false), 5000);
-    } catch {
-      // 忽略剪貼簿錯誤，仍開啟 LINE
-    }
+    // 複製可能被瀏覽器拒絕（非 https、權限等）：失敗時改顯示可手動複製的摘要，不假裝成功
+    navigator.clipboard
+      ?.writeText(summary)
+      .then(() => {
+        setLineFallback("");
+        setLineCopied(true);
+        setTimeout(() => setLineCopied(false), 5000);
+      })
+      .catch(() => {
+        setLineCopied(false);
+        setLineFallback(summary);
+      });
+    if (!navigator.clipboard) setLineFallback(summary);
     window.open(LINE_URL, "_blank", "noopener,noreferrer");
   };
 
@@ -749,6 +757,26 @@ function CalculatorContent() {
               ✅ 已幫你複製試算內容，加好友後貼給 Q醬就可以囉！
             </p>
           )}
+          {lineFallback && (
+            <div className="space-y-2">
+              <p className="text-[11px] text-center text-brand-orange font-bold">
+                這個瀏覽器無法自動複製，請長按下方文字全選複製，加好友後貼給 Q醬：
+              </p>
+              <textarea
+                readOnly
+                value={lineFallback}
+                rows={5}
+                onFocus={(e) => e.currentTarget.select()}
+                className="w-full text-xs border border-brand-border rounded-xl p-3 bg-brand-cream/20"
+              />
+            </div>
+          )}
+          <Link
+            href="/showcase"
+            className="block text-center text-xs font-bold text-brand-muted hover:text-brand-orange underline underline-offset-4"
+          >
+            🎨 先看看相似的客製化作品
+          </Link>
         </div>
 
         {/* Warning notification */}

@@ -44,8 +44,18 @@ export function GoogleAnalytics() {
             /^172\\.(1[6-9]|2[0-9]|3[01])\\./.test(h);
           if (!isDevHost) {
             gtag('js', new Date());
+            // 內部測試流量標記：用 ?internal=1 開啟過的瀏覽器會帶 traffic_type=internal（?internal=0 取消）。
+            // 只是「貼標籤」；GA4 端的「內部流量」資料篩選器要先用測試模式驗證，不會自動排除。
+            var internal = false;
+            try {
+              if (window.location.search.indexOf('internal=1') > -1) localStorage.setItem('cp_internal', '1');
+              if (window.location.search.indexOf('internal=0') > -1) localStorage.removeItem('cp_internal');
+              internal = localStorage.getItem('cp_internal') === '1';
+            } catch (e) {}
             // send_page_view: false —— 首次與後續 pageview 一律交由 PageViewTracker 送，避免重複
-            gtag('config', '${GA_ID}', { send_page_view: false });
+            var cfg = { send_page_view: false };
+            if (internal) cfg.traffic_type = 'internal';
+            gtag('config', '${GA_ID}', cfg);
           }
         `}
       </Script>
