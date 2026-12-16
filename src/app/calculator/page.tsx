@@ -40,7 +40,6 @@ const sizeTier = (size: string) =>
 const glassSmallFee = 300; // 玻璃罩（小）
 const glassLargeFee = 600; // 玻璃罩（大）
 const giftBoxFee = 500; // 禮盒包裝（固定，不再限定最大尺寸）
-const nameBaseFees = [200, 400, 600]; // 名牌底座（依尺寸級距，價目表圖未列，沿用既有金額）
 const frameLargeFee = 150; // 質感相框（大）12×12cm，固定加價
 const frameSmallFee = 100; // 質感相框（小）8×10.5cm，固定加價
 const frameSetSmallFee = 750; // 相框展示套組（小）模型4×4cm／相框8×10.5cm
@@ -86,7 +85,6 @@ function CalculatorContent() {
   const [isUrgent, setIsUrgent] = useState(false);
   const [needGlassSmall, setNeedGlassSmall] = useState(false); // 玻璃罩（小）
   const [needGlassLarge, setNeedGlassLarge] = useState(false); // 玻璃罩（大）
-  const [needNameBase, setNeedNameBase] = useState(false); // 名牌底座
   const [needGiftBox, setNeedGiftBox] = useState(false); // 禮盒包裝
   const [needFrameLarge, setNeedFrameLarge] = useState(false); // 質感相框（大）
   const [needFrameSmall, setNeedFrameSmall] = useState(false); // 質感相框（小）
@@ -126,11 +124,10 @@ function CalculatorContent() {
       // 尺寸清單隨類型切換：目前尺寸不在新清單內就換成該類型預設尺寸
       if (!matched.sizes.includes(size)) setSize(matched.defaultSize);
       if (matched.name === RELIEF_TYPE) {
-        // 浮雕相片不適用：複雜度／場景配件、玻璃罩、名牌底座、相框展示套組（含公仔）→ 一併清除，避免殘留計價
+        // 浮雕相片不適用：複雜度／場景配件、玻璃罩、相框展示套組（含公仔）→ 一併清除，避免殘留計價
         setComplexity("一般");
         setNeedGlassSmall(false);
         setNeedGlassLarge(false);
-        setNeedNameBase(false);
         setNeedFrameSetSmall(false);
         setNeedFrameSetLarge(false);
       }
@@ -166,10 +163,6 @@ function CalculatorContent() {
     if (needGlassLarge) {
       unitLow += glassLargeFee;
       unitHigh += glassLargeFee;
-    }
-    if (needNameBase) {
-      unitLow += nameBaseFees[tier];
-      unitHigh += nameBaseFees[tier];
     }
     if (needGiftBox) {
       unitLow += giftBoxFee;
@@ -264,7 +257,6 @@ function CalculatorContent() {
     isUrgent,
     needGlassSmall,
     needGlassLarge,
-    needNameBase,
     needGiftBox,
     needFrameLarge,
     needFrameSmall,
@@ -321,7 +313,6 @@ function CalculatorContent() {
     const addons = [
       needGlassSmall && "玻璃罩(小)",
       needGlassLarge && "玻璃罩(大)",
-      needNameBase && "名牌底座",
       needGiftBox && "禮盒",
       needFrameLarge && "質感相框(大)",
       needFrameSmall && "質感相框(小)",
@@ -363,7 +354,6 @@ function CalculatorContent() {
       urgent: isUrgent.toString(),
       pkg: needGiftBox.toString(),
       glass: (needGlassSmall || needGlassLarge).toString(), // /inquiry 目前只認得單一玻璃罩布林值，暫不區分大小（見對話中的 non-scope 說明）
-      base: needNameBase.toString(),
       frameL: needFrameLarge.toString(),
       frameS: needFrameSmall.toString(),
       frameSetS: needFrameSetSmall.toString(),
@@ -558,7 +548,6 @@ function CalculatorContent() {
               {[
                 { label: "玻璃罩（小）", icon: "🫧", desc: "防塵防碰撞，提升收藏感", on: needGlassSmall, toggle: () => setNeedGlassSmall(!needGlassSmall), fee: glassSmallFee },
                 { label: "玻璃罩（大）", icon: "🫧", desc: "防塵防碰撞，提升收藏感", on: needGlassLarge, toggle: () => setNeedGlassLarge(!needGlassLarge), fee: glassLargeFee },
-                { label: "名牌底座", icon: "🏷️", desc: "可刻姓名、日期、祝福語", on: needNameBase, toggle: () => setNeedNameBase(!needNameBase), fee: nameBaseFees[sizeTier(size)] },
                 { label: "質感相框（大）", icon: "🖼️", desc: "12×12cm，襯托擺設更有質感", on: needFrameLarge, toggle: () => setNeedFrameLarge(!needFrameLarge), fee: frameLargeFee },
                 { label: "質感相框（小）", icon: "🖼️", desc: "8×10.5cm，桌上小巧收藏", on: needFrameSmall, toggle: () => setNeedFrameSmall(!needFrameSmall), fee: frameSmallFee },
                 { label: "相框展示套組（大）", icon: "🖼️", desc: "模型8×8cm＋相框12×12cm，含模型與相框展示效果", on: needFrameSetLarge, toggle: () => setNeedFrameSetLarge(!needFrameSetLarge), fee: frameSetLargeFee },
@@ -568,8 +557,8 @@ function CalculatorContent() {
                 { label: "音樂盒", icon: "🎵", desc: "6cm，公仔搭配旋轉音樂盒底座", on: needMusicBox, toggle: () => setNeedMusicBox(!needMusicBox), fee: musicBoxFee },
                 { label: "禮盒包裝", icon: "🎁", desc: "禮盒＋保護材，送禮體面", on: needGiftBox, toggle: () => setNeedGiftBox(!needGiftBox), fee: giftBoxFee },
               ]
-                // 浮雕相片不適用：玻璃罩、名牌底座、相框展示套組（含公仔）
-                .filter((item) => !isRelief || !["玻璃罩（小）", "玻璃罩（大）", "名牌底座", "相框展示套組（大）", "相框展示套組（小）"].includes(item.label))
+                // 浮雕相片不適用：玻璃罩、相框展示套組（含公仔）
+                .filter((item) => !isRelief || !["玻璃罩（小）", "玻璃罩（大）", "相框展示套組（大）", "相框展示套組（小）"].includes(item.label))
                 .map((item) => (
                 <button
                   key={item.label}
@@ -707,7 +696,6 @@ function CalculatorContent() {
                   {[
                     needGlassSmall && "玻璃罩(小)",
                     needGlassLarge && "玻璃罩(大)",
-                    needNameBase && "名牌底座",
                     needGiftBox && "禮盒",
                     needFrameLarge && "質感相框(大)",
                     needFrameSmall && "質感相框(小)",
@@ -815,7 +803,7 @@ export default function CalculatorPage() {
         <div className="max-w-3xl mx-auto mb-12">
           <QChan
             image="/assets/qchan/q_calc.gif"
-            text="來試算你的公仔製作預算吧！售價已包含照片轉 Q 版的基本建模；若你已準備好 3D 檔，也可以選擇「自備 3D 檔」，方便 3D處理人員更快確認檔案狀態🐾。想讓禮物更完整，還能加購玻璃罩、名牌底座與禮盒包裝。試算後點擊「前往正式詢價」，資料會自動帶入表單。"
+            text="來試算你的公仔製作預算吧！售價已包含照片轉 Q 版的基本建模；若你已準備好 3D 檔，也可以選擇「自備 3D 檔」，方便 3D處理人員更快確認檔案狀態🐾。想讓禮物更完整，還能加購玻璃罩與禮盒包裝。試算後點擊「前往正式詢價」，資料會自動帶入表單。"
             position="left"
           />
         </div>

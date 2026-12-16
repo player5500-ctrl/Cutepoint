@@ -46,7 +46,6 @@ function InquiryFormContent() {
   const [isUrgent, setIsUrgent] = useState(false);
   const [needPackaging, setNeedPackaging] = useState(false);
   const [needGlassCase, setNeedGlassCase] = useState(false);
-  const [needNameBase, setNeedNameBase] = useState(false);
   const [needFrameLarge, setNeedFrameLarge] = useState(false);
   const [needFrameSmall, setNeedFrameSmall] = useState(false);
 
@@ -91,9 +90,6 @@ function InquiryFormContent() {
     const glassFromQuery = searchParams.get("glass");
     if (glassFromQuery) setNeedGlassCase(glassFromQuery === "true");
 
-    const baseFromQuery = searchParams.get("base");
-    if (baseFromQuery) setNeedNameBase(baseFromQuery === "true");
-
     const frameLFromQuery = searchParams.get("frameL");
     if (frameLFromQuery) setNeedFrameLarge(frameLFromQuery === "true");
 
@@ -124,7 +120,6 @@ function InquiryFormContent() {
     needRetouching ? "需要 3D 修圖" : "",
     isUrgent ? "急件加速" : "",
     needGlassCase ? "加購玻璃罩" : "",
-    needNameBase ? "加購名牌底座" : "",
     needFrameLarge ? "加購質感相框(大)" : "",
     needFrameSmall ? "加購質感相框(小)" : "",
     needPackaging ? "加購包裝" : "",
@@ -219,7 +214,6 @@ function InquiryFormContent() {
           isUrgent,
           needPackaging,
           needGlassCase,
-          needNameBase,
           needFrameLarge,
           needFrameSmall,
           estPriceRange,

@@ -132,7 +132,6 @@ function buildInquiryEmail(newInquiry: InquiryRecord) {
     `急件：${newInquiry.isUrgent ? "是" : "否"}`,
     `包裝：${newInquiry.needPackaging ? "是" : "否"}`,
     `玻璃罩：${newInquiry.needGlassCase ? "是" : "否"}`,
-    `名牌底座：${newInquiry.needNameBase ? "是" : "否"}`,
     `質感相框(大)：${newInquiry.needFrameLarge ? "是" : "否"}`,
     `質感相框(小)：${newInquiry.needFrameSmall ? "是" : "否"}`,
     `預估價格：${priceRange}`,
