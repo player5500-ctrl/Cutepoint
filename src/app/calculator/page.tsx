@@ -216,8 +216,8 @@ function CalculatorContent() {
       totalHigh += urgentFee;
     }
 
-    // 7. 交期（標準 7 個工作天起，依複雜度/數量/建模方式遞增減）
-    let baseDays = 7;
+    // 7. 交期（標準 10 個工作天，依複雜度/數量/建模方式遞增減；2026-12-16 由 7 改為 10）
+    let baseDays = 10;
     if (complexity === "簡單") baseDays -= 1;
     else if (complexity === "複雜") baseDays += 3;
     if (hasOwnFile) baseDays -= 2; // 自備 3D 檔可省去建模與確認往返
