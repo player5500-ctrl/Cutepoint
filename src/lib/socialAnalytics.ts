@@ -330,7 +330,8 @@ export function classifyFbMedium(medium: string): MediumChannel {
 }
 
 // GA4 以 (not set) / (direct) 等佔位字串表示無值
-const PLACEHOLDERS = new Set(["(not set)", "(direct)", "(none)", "(other)", "(organic)", "not set", ""]);
+// GA4 對沒有 UTM 的工作階段會填入 (referral)／(organic)／(direct) 等預設值，都視為「未標記」
+const PLACEHOLDERS = new Set(["(not set)", "(direct)", "(none)", "(other)", "(organic)", "(referral)", "not set", ""]);
 export function isSetValue(v: string): boolean {
   return !PLACEHOLDERS.has(v.toLowerCase().trim());
 }
@@ -608,6 +609,7 @@ export function buildChannels(sessionsRep: Ga4Report): ChannelRow[] {
 
 const normName = (s: string) => s.toLowerCase().replace(/[\s_\-.]+/g, "");
 const KNOWN_MEDIUM = new Set(["social", "organic_social", "paid_social", "cpc"]);
+const PROFILE_CAMPAIGN = /^(bio|profile)$/i;
 
 export function buildUtmQuality(sessionsRep: Ga4Report): UtmQuality {
   let socialSessions = 0;
@@ -631,7 +633,8 @@ export function buildUtmQuality(sessionsRep: Ga4Report): UtmQuality {
         odd.set(label, (odd.get(label) ?? 0) + s);
       }
     }
-    if (!isSetValue(content)) noContent += s;
+    // 個人檔案固定連結（campaign = bio／profile）本來就不對應單一貼文，不算「未標記貼文」
+    if (!isSetValue(content) && !PROFILE_CAMPAIGN.test(campaign.trim())) noContent += s;
   }
   const groups = new Map<string, string[]>();
   for (const name of campaigns.keys()) {
@@ -890,8 +893,10 @@ export function buildHealth(a: CutepointAnalytics | null, ctx: HealthContext): H
       out.push({ id: "utm_inconsistent", level: "warn", title: "活動名稱寫法不一致", detail: q.inconsistent.map((g) => g.join(" / ")).join("；") });
     }
     const c = a.totals.calc;
-    if (c.users >= 3 && c.events / c.users > 5) {
-      out.push({ id: "calc_dup", level: "warn", title: "試算事件可能異常重複", detail: `平均每位試算者 ${(c.events / c.users).toFixed(1)} 次，請用 GA4 DebugView 確認。` });
+    // 試算頁每換一組規格（防抖 0.8 秒、同規格不重送）就記一次，一位訪客調十來次屬正常；
+    // 2026-12-16 門檻由 5 調為 20，避免正常使用也一直跳提醒。
+    if (c.users >= 3 && c.events / c.users > 20) {
+      out.push({ id: "calc_dup", level: "warn", title: "試算事件可能異常重複", detail: `平均每位試算者 ${(c.events / c.users).toFixed(1)} 次（每換一組規格記一次，超過 20 次才提醒），請用 GA4 DebugView 確認。` });
     }
     if (a.backendInquiries !== null && a.backendInquiries !== a.totals.inquiry.events) {
       out.push({ id: "inquiry_mismatch", level: "warn", title: "詢價事件與後端紀錄不一致", detail: `GA4 submit_inquiry ${a.totals.inquiry.events} 筆；後端詢價單 ${a.backendInquiries} 筆。可能原因：測試單、廣告攔截器、重複送出。` });

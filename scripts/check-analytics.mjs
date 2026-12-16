@@ -229,6 +229,21 @@ t("UTM 品質：未標記、寫法不一致、非慣用 medium", () => {
   assert.equal(q.oddMedium[0].label, "ig / story");
 });
 
+t("UTM 品質：實際站台情境（舊 bio 連結、未標記的 FB referral）", () => {
+  const q = buildUtmQuality({
+    rows: [
+      row(["instagram", "organic_social", "bio", "(not set)"], [6]),
+      row(["instagram", "social", "profile", "bio"], [2]),
+      row(["l.facebook.com", "referral", "(referral)", "(not set)"], [1]),
+      row(["facebook", "social", "bird_drama", "(not set)"], [1]),
+    ],
+  });
+  assert.equal(q.socialSessions, 10);
+  assert.equal(q.noCampaign, 1); // (referral) 是 GA4 預設值，不是活動名稱
+  assert.equal(q.noContent, 2); // referral 1 + 短劇未填 1；bio／profile 不計
+  assert.deepEqual(q.campaigns.map((c) => c.name), ["bio", "profile", "bird_drama"]);
+  assert.deepEqual(q.oddMedium, []); // 未標記的 referral 不再被當成「非慣用 medium」
+});
 // ---------- 健康檢查 ----------
 const baseA = () => ({
   period: resolvePeriod("7d", undefined, new Date("2026-12-16T08:00:00Z")),
@@ -255,13 +270,18 @@ t("健康檢查：正常資料不產生提醒（真實零值不是異常）", ()
   const issues = buildHealth(baseA(), { apiStatus: "ok", csvLastImport: "2026-12-14", today: "2026-12-16" });
   assert.deepEqual(issues, []);
 });
+t("健康檢查：平均每人試算 10 次屬正常（每換一組規格記一次），不提醒", () => {
+  const a = baseA();
+  a.totals.calc = { events: 40, users: 4, sessions: 5 };
+  assert.deepEqual(buildHealth(a, { apiStatus: "ok", csvLastImport: "2026-12-14", today: "2026-12-16" }), []);
+});
 t("健康檢查：各類異常", () => {
   const a = baseA();
   a.timeZone = "America/Los_Angeles";
   a.trendGaDays = 8;
   a.hosts.push({ host: "cutepoint-git-x.vercel.app", sessions: 3 });
   a.utmQuality = { socialSessions: 10, noCampaign: 8, noContent: 8, campaigns: [], inconsistent: [["a", "A"]], oddMedium: [] };
-  a.totals.calc = { events: 60, users: 6, sessions: 6 };
+  a.totals.calc = { events: 150, users: 6, sessions: 6 }; // 平均 25 次／人 → 超過門檻 20
   a.backendInquiries = 2;
   const ids = buildHealth(a, { apiStatus: "stale", lastSuccessAt: "2026-12-16T06:00:00Z", csvLastImport: "2026-11-01", today: "2026-12-16" }).map((x) => x.id);
   for (const id of ["ga_stale", "tz", "range", "preview_host", "utm_missing", "utm_inconsistent", "calc_dup", "inquiry_mismatch", "csv_old"]) assert.ok(ids.includes(id), id);

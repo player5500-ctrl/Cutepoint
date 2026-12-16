@@ -768,7 +768,7 @@ function AnalyticsPanel() {
                   <h4 className="font-black">UTM 品質（FB／IG 導入）</h4>
                   <p>社群導入工作階段：{data.utmQuality.socialSessions}</p>
                   <p>未標記活動（utm_campaign）：{data.utmQuality.noCampaign}</p>
-                  <p>未標記貼文（utm_content）：{data.utmQuality.noContent}</p>
+                  <p>未標記貼文（utm_content，個人檔案連結不計）：{data.utmQuality.noContent}</p>
                   {data.utmQuality.campaigns.length > 0 && (
                     <p className="text-brand-muted">活動：{data.utmQuality.campaigns.map((c) => `${c.name}（${c.sessions}）`).join("、")}</p>
                   )}
