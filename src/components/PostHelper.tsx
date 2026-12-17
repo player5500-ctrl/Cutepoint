@@ -1,7 +1,7 @@
 "use client";
 
-// 發文助手：貼上文案 → 自動辨識集數／活動 → 一鍵複製 FB（文案＋追蹤網址）、IG（文案）、
-// IG 限時動態網址、IG 個人檔案固定網址。不需要手動填任何 UTM 參數。
+// 發文助手：貼上文案 → 自動辨識集數／活動 → 照畫面步驟複製：FB 一步（文案＋追蹤網址）、
+// IG 兩步（① 文案 ② 限時動態追蹤網址）；另有 IG 個人檔案固定網址。不需要手動填任何 UTM 參數。
 // 辨識與網址規則在 socialAnalytics.ts（composePost），這裡只負責畫面與複製。
 // 文案只存在這個畫面的記憶體，不送到伺服器、不寫入 localStorage。
 
@@ -39,6 +39,7 @@ export default function PostHelper() {
     "px-4 py-2.5 rounded-full text-xs font-bold shadow-sm transition-all disabled:opacity-40 disabled:cursor-not-allowed min-h-[44px]";
   const primary = `${btn} bg-brand-orange hover:bg-brand-orange-hover text-white`;
   const ghost = `${btn} bg-white border border-brand-border text-brand-dark hover:bg-gray-50`;
+  const step = "text-[11px] font-semibold text-brand-muted leading-relaxed";
 
   return (
     <div className="bg-white rounded-3xl border border-brand-border shadow-sm p-5 sm:p-6 space-y-3 min-w-0">
@@ -82,20 +83,27 @@ export default function PostHelper() {
             <p key={n} className="text-[11px] font-semibold text-amber-800">{n}</p>
           ))}
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-            <button type="button" className={primary} onClick={() => copy("fb", pack.fbText)}>
-              {copied === "fb" ? "✓ 已複製" : "複製 FB 完整文案＋追蹤網址"}
-            </button>
-            <button type="button" className={primary} onClick={() => copy("ig", pack.igText)}>
-              {copied === "ig" ? "✓ 已複製" : "複製 IG 完整文案"}
-            </button>
-            <button type="button" className={primary} onClick={() => copy("story", pack.storyUrl)}>
-              {copied === "story" ? "✓ 已複製" : "複製 IG 限時動態追蹤網址"}
-            </button>
+          {/* 照順序按就好：FB 一步、IG 兩步（內文導到個人檔案＋限時動態連結貼紙） */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="bg-gray-50 border border-gray-200 rounded-2xl p-3 space-y-2">
+              <p className="text-xs font-black text-brand-dark">Facebook（1 步）</p>
+              <button type="button" className={`${primary} w-full`} onClick={() => copy("fb", pack.fbText)}>
+                {copied === "fb" ? "✓ 已複製" : "複製 FB 完整文案＋追蹤網址"}
+              </button>
+              <p className={step}>貼到 FB 發布，網址已經在文案最後。</p>
+            </div>
+            <div className="bg-gray-50 border border-gray-200 rounded-2xl p-3 space-y-2">
+              <p className="text-xs font-black text-brand-dark">Instagram（2 步）</p>
+              <button type="button" className={`${primary} w-full`} onClick={() => copy("ig", pack.igText)}>
+                {copied === "ig" ? "✓ 已複製" : "① 複製 IG 完整文案"}
+              </button>
+              <p className={step}>貼到 IG 發布 Reel／貼文。文案不含網址（IG 內文的網址不能點），只會請觀眾到個人檔案點連結。</p>
+              <button type="button" className={`${primary} w-full`} onClick={() => copy("story", pack.storyUrl)}>
+                {copied === "story" ? "✓ 已複製" : "② 複製 IG 限時動態追蹤網址"}
+              </button>
+              <p className={step}>在剛發的 Reel 按分享（紙飛機）→「加到限時動態」→ 貼紙 →「連結」→ 貼上網址 → 發布。</p>
+            </div>
           </div>
-          <p className="text-[10px] font-semibold text-brand-muted leading-relaxed">
-            IG 貼文內文的網址無法點擊，所以 IG 文案不放網址（只加「連結在個人檔案」）；要導流請把限時動態網址貼在連結貼紙。
-          </p>
 
           <details>
             <summary className="text-[11px] font-bold text-brand-muted cursor-pointer">預覽 FB 文案</summary>
