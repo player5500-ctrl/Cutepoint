@@ -161,6 +161,30 @@ function AdminPanel() {
     }
   };
 
+  const handleDelete = async () => {
+    if (!selectedInquiry) return;
+    const { id, clientName } = selectedInquiry;
+    if (!window.confirm(`確定刪除詢價單 ${id}（${clientName}）？\n訂單資料與附件會永久刪除，無法復原。`)) return;
+
+    setSaving(true);
+    try {
+      const res = await fetch(`/api/inquiries/${id}`, {
+        method: "DELETE",
+        headers: { "x-admin-key": getAdminKey() },
+      });
+      if (!res.ok) throw new Error(String(res.status));
+      const result = await res.json();
+      setInquiries((prev) => prev.filter((inq) => inq.id !== id));
+      setSelectedInquiry(null);
+      if (result.filesFailed) alert("訂單已刪除，但附件刪除失敗，請到 Vercel Blob 手動移除。");
+    } catch (err) {
+      console.error(err);
+      alert("刪除失敗，請重新整理後再試。");
+    } finally {
+      setSaving(false);
+    }
+  };
+
   const saveWebhookConfig = () => {
     localStorage.setItem("google_sheets_webhook_url", webhookUrl);
     setWebhookSaved(true);
@@ -760,6 +784,14 @@ function AdminPanel() {
                     {saving ? "正在儲存..." : "儲存修改"}
                   </button>
                 </div>
+                <button
+                  type="button"
+                  onClick={handleDelete}
+                  disabled={saving}
+                  className="w-full py-2 text-red-600 hover:underline font-bold disabled:opacity-50"
+                >
+                  🗑 刪除此詢價單
+                </button>
               </form>
             </div>
           </div>
