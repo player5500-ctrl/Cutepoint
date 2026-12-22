@@ -44,6 +44,8 @@ export function isDevHost(hostname: string): boolean {
   const h = hostname.toLowerCase();
   if (h === "localhost" || h === "127.0.0.1" || h === "::1" || h === "[::1]") return true;
   if (h.endsWith(".local") || h.endsWith(".localhost")) return true;
+  // Vercel 測試版網址（正式站 cutepoint.vercel.app 除外）
+  if (h.endsWith(".vercel.app") && h !== "cutepoint.vercel.app") return true;
   // 私有網段：10.x.x.x、192.168.x.x、172.16–31.x.x
   if (/^10\./.test(h) || /^192\.168\./.test(h)) return true;
   if (/^172\.(1[6-9]|2\d|3[01])\./.test(h)) return true;

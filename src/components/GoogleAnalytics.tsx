@@ -40,6 +40,7 @@ export function GoogleAnalytics() {
           var isDevHost =
             h === 'localhost' || h === '127.0.0.1' || h === '::1' || h === '[::1]' ||
             h.endsWith('.local') || h.endsWith('.localhost') ||
+            (h.endsWith('.vercel.app') && h !== 'cutepoint.vercel.app') || // Vercel 測試版網址不送
             /^10\\./.test(h) || /^192\\.168\\./.test(h) ||
             /^172\\.(1[6-9]|2[0-9]|3[01])\\./.test(h);
           if (!isDevHost) {
