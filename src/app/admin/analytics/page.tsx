@@ -6,12 +6,15 @@ import Image from "next/image";
 import AdminGate, { getAdminKey } from "@/components/AdminGate";
 import UtmBuilder from "@/components/UtmBuilder";
 import PostHelper from "@/components/PostHelper";
-import { BestTime, EpisodePanel, PlatformCompare, SocialImport, TopPosts, useSocialStore } from "@/components/PostReach";
+import { BestTime, EpisodePanel, PlatformCompare, SocialImport, SyncStatus, TopPosts, useSocialStore } from "@/components/PostReach";
+import EpisodeRecords from "@/components/EpisodeRecords";
 import {
   TZ,
   buildHealth,
   buildInsights,
   buildWeeklyReport,
+  followersByPlatform,
+    reviewReels,
   fmtRange,
   groupStat,
   isMature,
@@ -62,6 +65,8 @@ const eventLabels: { [key: string]: string } = {
   scroll: "頁面捲動",
   user_engagement: "使用者互動",
 };
+
+const TABS = ["經營總覽", "FB／IG 短影音", "鳥事四起", "數據檢查與改善"] as const;
 
 const STATUS_TEXT: Record<ApiStatus, string> = {
   ok: "正常",
@@ -118,12 +123,12 @@ function Delta({ cur, prev }: { cur: number; prev: number }) {
   );
 }
 
-function Section({ n, title, sub, children }: { n: number; title: string; sub?: string; children: ReactNode }) {
+function Section({ n, title, sub, children }: { n: string; title: string; sub?: string; children: ReactNode }) {
   return (
     <section className="space-y-3 sm:space-y-4" aria-labelledby={`sec-${n}`}>
       <div className="flex flex-wrap items-baseline gap-2 pt-2">
         <h2 id={`sec-${n}`} className="text-base sm:text-lg font-black text-brand-dark">
-          {n}. {title}
+          {title}
         </h2>
         {sub && <span className="text-[11px] font-semibold text-brand-muted">{sub}</span>}
       </div>
@@ -344,6 +349,7 @@ function HealthList({ issues }: { issues: HealthIssue[] }) {
 
 function AnalyticsPanel() {
   const social = useSocialStore();
+  const [tab, setTab] = useState(0);
   const [loading, setLoading] = useState(true);
   const [resp, setResp] = useState<ApiResponse | null>(null);
   const [fetchError, setFetchError] = useState("");
@@ -425,6 +431,10 @@ function AnalyticsPanel() {
   const image = groupStat(matureOfPf.filter((p) => p.format === "圖片" || p.format === "多圖"));
   const insights = data ? buildInsights({ a: data, reel, image }) : null;
 
+  const followers = followersByPlatform(social.store);
+  const net = (x: "FB" | "IG") => (followers[x].net === null ? "未提供" : `${followers[x].net! > 0 ? "+" : ""}${followers[x].net}`);
+  const review = reviewReels(social.posts, Object.values(social.store.episodes), today);
+
   const makeReport = async () => {
     setReportBusy(true);
     setReport("");
@@ -481,6 +491,20 @@ function AnalyticsPanel() {
           </div>
         </div>
 
+        <div role="tablist" aria-label="分析後台分頁" className="grid grid-cols-2 sm:grid-cols-4 gap-1 bg-white p-2 rounded-2xl border border-brand-border shadow-sm">
+          {TABS.map((t, i) => (
+            <button
+              key={t}
+              role="tab"
+              aria-selected={tab === i}
+              onClick={() => setTab(i)}
+              className={`min-h-[44px] rounded-xl text-xs sm:text-sm font-extrabold ${tab === i ? "bg-brand-dark text-white" : "text-brand-muted hover:bg-gray-50"}`}
+            >
+              {t}
+            </button>
+          ))}
+        </div>
+
         {/* 日期選擇 + 數據狀態 */}
         <div className="space-y-3">
           <div className="bg-white p-2 rounded-2xl border border-brand-border shadow-sm inline-flex flex-wrap gap-1">
@@ -520,9 +544,9 @@ function AnalyticsPanel() {
             {period.provisional ? "，含今天，今日數據暫定" : ""}）
             {updatedAt && `｜更新：${updatedAt}`}
             {issuesCount > 0 && (
-              <a href="#data-check" className="ml-2 text-amber-700 underline">
+              <button type="button" onClick={() => setTab(3)} className="ml-2 text-amber-700 underline">
                 ⚠ {issuesCount} 項數據提醒
-              </a>
+              </button>
             )}
           </p>
           {fetchError && (
@@ -532,8 +556,9 @@ function AnalyticsPanel() {
           )}
         </div>
 
+        <div role="tabpanel" hidden={tab !== 0} className="space-y-6">
         {/* ===== 1. 本週經營摘要 ===== */}
-        <Section n={1} title="本週經營摘要" sub={`${period.label}，與上一期同長度比較`}>
+        <Section n="overview" title="經營總覽" sub={`${period.label}，與上一期同長度比較`}>
           {resp?.stale && (
             <div className="bg-amber-50 border border-amber-200 text-amber-800 text-xs font-bold px-5 py-3 rounded-2xl">
               ⚠️ 目前無法連線 GA4，以下顯示的是上次成功取得的資料
@@ -629,9 +654,54 @@ function AnalyticsPanel() {
           )}
         </Section>
 
-        {/* ===== 2. FB、IG 成效比較 ===== */}
-        <Section n={2} title="FB、IG 成效比較" sub="貼文數據來自匯入的 CSV；導流數據來自 GA4">
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+          <StatCard label="FB／IG 網站導流" value={data && !noData ? (data.facebook.sessions + data.instagram.sessions).toLocaleString() : "—"} accent="text-indigo-600" icon="🔗" hint="GA4 工作階段" delta={data ? `FB ${data.facebook.sessions}／IG ${data.instagram.sessions}` : undefined} />
+          {(["FB", "IG"] as const).map((x) => (
+            <StatCard
+              key={x}
+              label={`${x} 追蹤者`}
+              value={followers[x].latest?.toLocaleString() ?? "未提供"}
+              accent="text-blue-600"
+              icon="🫶"
+              delta={followers[x].latestDate ? `資料日期 ${followers[x].latestDate}` : "匯入含追蹤者欄的 CSV"}
+            />
+          ))}
+          <StatCard
+            label="淨增粉數（FB／IG）"
+            value={`${net("FB")}／${net("IG")}`}
+            accent="text-emerald-600"
+            icon="📈"
+            hint="已匯入資料中最早到最新一次追蹤者數的差"
+          />
+        </div>
+        <div className="bg-white rounded-3xl border border-brand-border shadow-sm p-5 sm:p-6 space-y-2 text-xs font-semibold text-brand-dark">
+          <h3 className="text-sm font-extrabold">🏆 近 14 天表現較佳的短影音</h3>
+          {review.best.map((x) => <p key={x}>{x}</p>)}
+          <p className="text-[11px] text-brand-muted pt-2">
+            資料完整性：GA4 {STATUS_TEXT[apiStatus]}｜貼文資料日期 {social.lastImportDate ?? "尚未匯入"}
+            {data?.period.provisional ? "｜今天的數據尚未完整" : ""}
+          </p>
+          <SyncStatus api={social} />
+        </div>
+
+        </div>
+
+        <div role="tabpanel" hidden={tab !== 1} className="space-y-6">
+        <Section n="shorts" title="FB／IG 短影音成效" sub="貼文數據來自 CSV；導流來自 GA4。FB 與 IG 指標定義不同，分開看">
           <SocialImport api={social} />
+          <PlatformCompare a={data} api={social} period={period} />
+          <TopPosts a={data} api={social} period={period} />
+          <details className="bg-white rounded-3xl border border-brand-border shadow-sm">
+            <summary className="px-5 py-3 text-xs font-extrabold text-brand-dark cursor-pointer">最佳發文時間</summary>
+            <div className="p-2 sm:p-3">
+              <BestTime api={social} />
+            </div>
+          </details>
+        </Section>
+        </div>
+
+        <div role="tabpanel" hidden={tab !== 2} className="space-y-6">
+        <Section n="bird" title="鳥事四起專區" sub="發文、集數紀錄、A/B 比較">
           <PostHelper />
           <details className="bg-white rounded-3xl border border-brand-border shadow-sm">
             <summary className="px-5 py-3 text-xs font-extrabold text-brand-muted cursor-pointer">進階：手動產生 UTM 網址</summary>
@@ -639,25 +709,31 @@ function AnalyticsPanel() {
               <UtmBuilder />
             </div>
           </details>
-          <PlatformCompare a={data} api={social} period={period} />
-        </Section>
-
-        {/* ===== 3. 熱門貼文與短影音 ===== */}
-        <Section n={3} title="熱門貼文與短影音" sub="本期 Top 5，點貼文看詳細成效與原始網址">
-          <TopPosts a={data} api={social} period={period} />
           <EpisodePanel a={data} api={social} />
+          <EpisodeRecords api={social} />
         </Section>
+        </div>
 
-        {/* ===== 4. 最佳發文時間 ===== */}
-        <Section n={4} title="最佳發文時間" sub="依發文時刻、星期、格式比較；樣本不足會標示">
-          <BestTime api={social} />
-        </Section>
-
+        <div role="tabpanel" hidden={tab !== 3} className="space-y-6">
         {/* ===== 5. 本週改善建議 ===== */}
-        <Section n={5} title="本週改善建議" sub="規則自動產生，樣本不足不下絕對判斷">
+        <Section n="advice" title="本週改善建議（PDCA）" sub="規則自動產生，樣本不足不下絕對判斷">
+          <div className="bg-white rounded-3xl border border-brand-border shadow-sm p-5 sm:p-6 text-xs font-semibold text-brand-dark space-y-3">
+            {([
+              ["本週表現較佳（Check）", review.best],
+              ["需要改善（Check）", review.weak],
+              ["可能流失觀眾的原因（Check）", review.dropoff],
+              ["值得延續的角色與類型（Act）", review.keep],
+              ["下一集建議測試（Plan）", [review.nextTest]],
+            ] as const).map(([title, list]) => (
+              <div key={title}>
+                <p className="font-black">{title}</p>
+                <ul className="list-disc pl-5">{list.map((x) => <li key={x}>{x}</li>)}</ul>
+              </div>
+            ))}
+          </div>
           {insights ? (
             <div className="bg-white rounded-3xl border border-brand-border shadow-sm p-5 sm:p-6 space-y-3">
-              <h3 className="text-xs font-black text-brand-dark">下週三項優先行動</h3>
+              <h3 className="text-xs font-black text-brand-dark">三項最重要的改善行動（Do）</h3>
               <ol className="list-decimal pl-5 space-y-1.5 text-sm font-semibold text-brand-dark">
                 {insights.actions.map((x) => (
                   <li key={x}>{x}</li>
@@ -753,11 +829,14 @@ function AnalyticsPanel() {
         </details>
 
         {/* ===== 數據檢查 ===== */}
-        <details id="data-check" open={issuesCount > 0} className="bg-white rounded-3xl border border-brand-border shadow-sm p-5 sm:p-6">
+        <details id="data-check" open className="bg-white rounded-3xl border border-brand-border shadow-sm p-5 sm:p-6">
           <summary className="text-sm font-extrabold text-brand-dark cursor-pointer">
             數據檢查{issuesCount > 0 ? `（${issuesCount} 項提醒）` : ""}
           </summary>
           <div className="mt-4 space-y-5">
+            <button type="button" onClick={social.download} className="px-4 py-2 rounded-xl text-xs font-bold border border-gray-300 bg-white">
+              下載社群資料備份
+            </button>
             <HealthList issues={health} />
             {resp?.error && (
               <p className="text-[11px] font-mono text-rose-700 break-all">GA4 錯誤訊息：{resp.error}</p>
@@ -802,6 +881,8 @@ function AnalyticsPanel() {
             )}
           </div>
         </details>
+        </div>
+
       </div>
     </div>
   );

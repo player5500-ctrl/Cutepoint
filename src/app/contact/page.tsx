@@ -64,7 +64,7 @@ export default function ContactPage() {
                   <div className="space-y-0.5">
                     <p className="text-brand-dark font-bold">官方 LINE</p>
                     <a
-                      href="https://line.me/ti/p/_GL-WZNcN_" onClick={() => safeTrackEvent("click_line", { source: "contact", page_path: "/contact" })}
+                      href="https://line.me/ti/p/_GL-WZNcN_" onClick={() => safeTrackEvent("click_line", { cta_source: "contact", page_path: "/contact" })}
                       target="_blank"
                       rel="noopener noreferrer"
                       className="hover:text-brand-orange transition-colors break-all"
@@ -80,7 +80,7 @@ export default function ContactPage() {
                     <p className="text-brand-dark font-bold">Facebook 粉絲頁</p>
                     <a
                       href={FACEBOOK_URL}
-                      onClick={() => safeTrackEvent("click_facebook", { source: "contact", page_path: "/contact" })}
+                      onClick={() => safeTrackEvent("click_facebook", { cta_source: "contact", page_path: "/contact" })}
                       target="_blank"
                       rel="noopener noreferrer"
                       className="hover:text-brand-orange transition-colors break-all"

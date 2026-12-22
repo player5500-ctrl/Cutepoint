@@ -404,6 +404,7 @@ export function buildUtmUrl(opts: {
   activity: string;
   code?: string;
   kind?: "reel" | "post" | "story"; // 覆寫 utm_content 結尾（限時動態用 story）
+  variant?: Variant; // A/B 測試版本 → ep11_reel_b
 }): UtmResult {
   const act = UTM_ACTIVITIES.find((a) => a.key === opts.activity);
   if (!act) return { error: "請選擇活動" };
@@ -422,8 +423,8 @@ export function buildUtmUrl(opts: {
     const slug = slugCode(opts.code ?? "");
     if (!slug) return { error: `請輸入${act.codeHint}` };
     const suffix = opts.kind ?? act.suffix;
-    const bare = slug.replace(/_(reel|post|story)$/, ""); // 避免 ep05_reel_story、post_post
-    content = suffix ? `${bare}_${suffix}` : bare;
+    const bare = slug.replace(/_(reel|post|story)(_[ab])?$/, ""); // 避免 ep05_reel_story、post_post
+    content = [bare, suffix, opts.variant?.toLowerCase()].filter(Boolean).join("_");
   }
 
   for (const k of [...url.searchParams.keys()]) {
@@ -499,6 +500,7 @@ export function composePost(opts: {
   text: string;
   episode?: string; // 手動指定（選填）
   activity?: string; // 手動指定（選填）
+  variant?: Variant; // 手動指定 A/B 版本（選填）
   today?: string;
 }): PostPack {
   const empty: PostPack = { episode: null, activity: "general", activityLabel: "", recognized: false, fbText: "", fbUrl: "", igText: "", storyUrl: "", bioUrl: "", notes: [] };
@@ -518,8 +520,9 @@ export function composePost(opts: {
   // 代號：有集數用集數；沒有就用日期（不要求使用者填寫）
   const day = (opts.today ?? taipeiDate()).replace(/-/g, "");
   const code = activity === "bird_drama" && episode ? episode : day;
+  const variant = opts.variant ?? extractVariant(raw) ?? undefined;
   const make = (platform: "facebook" | "instagram", kind?: "reel" | "post" | "story") =>
-    buildUtmUrl({ base: landing ?? undefined, platform, activity, code, kind });
+    buildUtmUrl({ base: landing ?? undefined, platform, activity, code, kind, variant });
 
   const isReel = /reel|短影音|短劇|影片|第\s*\d+\s*集|ep[\s._-]*\d+/i.test(raw);
   const kind = isReel ? "reel" : "post";
@@ -924,6 +927,7 @@ export interface Post {
   formatRaw: string;
   title?: string;
   url?: string;
+  lengthSec?: number; // 影片長度（秒）
 }
 
 export interface Snapshot {
@@ -935,6 +939,59 @@ export interface Snapshot {
   engagement?: number;
   shares?: number;
   followers?: number;
+  retention3s?: number; // 前段觀看留存（%）
+  avgWatchSec?: number; // 平均觀看時間（秒）
+  avgWatchPct?: number; // 平均觀看百分比（不等於完播率）
+  completionRate?: number; // 完播率（%）
+  likes?: number;
+  comments?: number;
+  saves?: number;
+  newFollowers?: number;
+  window?: SnapWindow; // CSV 明確標示的統計時點
+}
+
+export type SnapWindow = "24h" | "72h" | "7d";
+export const SNAP_WINDOWS: { key: SnapWindow; label: string; days: number }[] = [
+  { key: "24h", label: "24 小時", days: 1 },
+  { key: "72h", label: "72 小時", days: 3 },
+  { key: "7d", label: "7 天", days: 7 },
+];
+
+export const METRIC_KEYS = [
+  "views", "reach", "viewers", "engagement", "shares", "followers",
+  "retention3s", "avgWatchSec", "avgWatchPct", "completionRate", "likes", "comments", "saves", "newFollowers",
+] as const;
+export type MetricName = (typeof METRIC_KEYS)[number];
+
+export type Variant = "A" | "B";
+export const GENRES = ["職場", "諧音", "生活", "時事", "寵物", "無厘頭", "瘋狂發明", "其他"];
+export const OPENINGS = ["誇張表情", "異常事件", "直接提問", "衝突開場", "一般開場", "其他"];
+export const TEST_ITEMS = ["黃金前三秒", "誇張表情開場", "第一個笑點出現時間", "影片長度", "反轉結局", "配音與音效", "發文文案"];
+
+export interface EpisodeRecord {
+  episode: string; // EP11
+  variant: Variant | "";
+  title: string;
+  publishDate: string;
+  fbUrl: string;
+  igUrl: string;
+  character: string;
+  genre: string;
+  lengthSec: string;
+  opening: string;
+  firstLaughSec: string;
+  testItem: string;
+  productionTime: string;
+  note: string;
+  updatedAt: string;
+}
+export const recordKey = (r: Pick<EpisodeRecord, "episode" | "variant">) => `${r.episode}_${r.variant}`;
+
+// utm_content 結尾 _a／_b，或文案中的「版本B」「B版」
+export function extractVariant(text: string | null | undefined): Variant | null {
+  if (!text) return null;
+  const m = /_(?:reel|post|story)_([ab])(?![a-z0-9])/i.exec(text) ?? /版本\s*([AB])(?![A-Za-z])/i.exec(text) ?? /(?<![A-Za-z])([AB])\s*版/.exec(text);
+  return m ? (m[1].toUpperCase() as Variant) : null;
 }
 
 export interface SocialStore {
@@ -943,9 +1000,51 @@ export interface SocialStore {
   snapshots: Record<string, Snapshot>; // key = postKey@date
   overrides: Record<string, string>; // 人工指定集數 postKey → EPxx
   imports: { at: string; file: string; dataDate: string; added: number; merged: number; invalid: number }[];
+  episodes: Record<string, EpisodeRecord>;
 }
 
-export const emptyStore = (): SocialStore => ({ version: 2, posts: {}, snapshots: {}, overrides: {}, imports: [] });
+export const emptyStore = (): SocialStore => ({ version: 2, posts: {}, snapshots: {}, overrides: {}, imports: [], episodes: {} });
+
+// 舊版或不完整的資料補齊欄位
+export function normalizeStore(input: unknown): SocialStore {
+  const s = (input ?? {}) as Partial<SocialStore>;
+  const obj = <T>(v: T | undefined): T => (v && typeof v === "object" ? v : ({} as T));
+  return {
+    version: 2,
+    posts: obj(s.posts),
+    snapshots: obj(s.snapshots),
+    overrides: obj(s.overrides),
+    imports: Array.isArray(s.imports) ? s.imports : [],
+    episodes: obj(s.episodes),
+  };
+}
+
+// 同一快照：保留既有值，缺的欄位由另一份補上（不相加）
+function fillSnapshot(base: Snapshot, extra: Snapshot): Snapshot {
+  const out: Snapshot = { ...base };
+  for (const k of METRIC_KEYS) if (out[k] === undefined && extra[k] !== undefined) out[k] = extra[k];
+  if (!out.window && extra.window) out.window = extra.window;
+  return out;
+}
+
+// 合併伺服器與某台裝置的資料；重複執行結果不變
+export function mergeStores(server: SocialStore, client: SocialStore): SocialStore {
+  const snapshots = { ...server.snapshots };
+  for (const [k, v] of Object.entries(client.snapshots)) snapshots[k] = snapshots[k] ? fillSnapshot(snapshots[k], v) : v;
+  const posts = { ...server.posts };
+  for (const [k, v] of Object.entries(client.posts)) posts[k] = { ...v, ...posts[k] };
+  const episodes = { ...server.episodes };
+  for (const [k, v] of Object.entries(client.episodes)) if (!episodes[k] || v.updatedAt > episodes[k].updatedAt) episodes[k] = v;
+  const imports = new Map([...server.imports, ...client.imports].map((i) => [`${i.at}|${i.file}`, i]));
+  return {
+    version: 2,
+    posts,
+    snapshots,
+    overrides: { ...server.overrides, ...client.overrides },
+    imports: [...imports.values()].sort((a, b) => a.at.localeCompare(b.at)).slice(-100),
+    episodes,
+  };
+}
 
 export interface ParsedRow {
   post: Post;
@@ -958,6 +1057,8 @@ export interface ParseResult {
   layout: string; // 偵測到的欄位格式，給畫面顯示
   dataDate: string;
   fatal?: string;
+  headers?: string[]; // 原始標題列
+  unknown?: string[]; // 未辨識、可人工對應的欄位
 }
 
 // 簡易 CSV 解析（支援雙引號、換行在引號內、逗號／Tab／分號分隔）
@@ -1018,8 +1119,43 @@ const ALIASES: Record<string, string[]> = {
   shares: ["分享", "分享數", "shares"],
   title: ["標題", "貼文標題", "title", "內容"],
   url: ["貼文網址", "永久連結", "連結", "permalink", "url"],
-  id: ["貼文id", "貼文編號", "postid", "id"],
+  id: ["貼文id", "貼文編號", "postid", "id", "貼文代碼"],
+  retention3s: ["前段觀看留存", "3秒留存率", "前3秒留存", "前三秒留存"],
+  avgWatchSec: ["平均觀看時間", "平均觀看秒數", "averagewatchtime"],
+  avgWatchPct: ["平均觀看百分比", "平均觀看比例"],
+  completionRate: ["完播率", "completionrate"],
+  likes: ["按讚數", "讚", "按讚", "心情數", "likes", "reactions"],
+  comments: ["留言數", "留言", "comments"],
+  saves: ["收藏數", "收藏", "儲存次數", "saves"],
+  newFollowers: ["新增追蹤者", "追蹤人數增加", "新追蹤者", "follows"],
+  length: ["影片長度", "長度", "時長", "duration"],
+  window: ["統計時點", "統計時間點", "window"],
 };
+
+// 人工欄位對應時的選項
+export const FIELD_LABEL: Record<string, string> = {
+  time: "發文時間", platform: "平台", format: "格式", title: "標題", url: "貼文網址", id: "貼文編號",
+  views: "瀏覽量", reach: "觸及人數", viewers: "瀏覽者", followers: "追蹤者總數", engagement: "互動", shares: "分享數",
+  retention3s: "前段觀看留存", avgWatchSec: "平均觀看時間", avgWatchPct: "平均觀看百分比", completionRate: "完播率",
+  likes: "按讚數", comments: "留言數", saves: "收藏數", newFollowers: "新增追蹤者", length: "影片長度", window: "統計時點",
+};
+
+// 秒數：「45」「45秒」「0:45」「1:02:03」
+export function parseSeconds(v: string | undefined): number | undefined | "bad" {
+  const s = (v ?? "").replace(/\s|秒|s$/gi, "");
+  if (s === "" || s === "-" || s === "—") return undefined;
+  const parts = s.split(":").map(Number);
+  if (parts.length > 3 || parts.some((n) => !Number.isFinite(n) || n < 0)) return "bad";
+  return parts.reduce((a, n) => a * 60 + n, 0);
+}
+
+export function parseWindow(v: string): SnapWindow | undefined {
+  const s = v.toLowerCase().replace(/\s/g, "");
+  if (s === "24h" || s === "24小時" || s === "1天") return "24h";
+  if (s === "72h" || s === "72小時" || s === "3天") return "72h";
+  if (s === "7d" || s === "7天") return "7d";
+  return undefined;
+}
 
 export function normFormat(raw: string): FormatClass {
   const s = raw.toLowerCase().replace(/\s+/g, "");
@@ -1079,11 +1215,14 @@ export function guessFromFileName(name: string): { platform: Platform | null; da
 
 export function parseSocialCsv(
   text: string,
-  opts: { fileName?: string; today: string; dataDate?: string }
+  // mapping：原始標題 → 欄位代號（人工對應）
+  opts: { fileName?: string; today: string; dataDate?: string; mapping?: Record<string, string>; platform?: Platform }
 ): ParseResult {
   const guess = guessFromFileName(opts.fileName ?? "");
   const dataDate = opts.dataDate && isDateStr(opts.dataDate) ? opts.dataDate : guess.dataDate ?? opts.today;
-  const fail = (fatal: string): ParseResult => ({ rows: [], errors: [], layout: "", dataDate, fatal });
+  let headers: string[] = [];
+  let unknown: string[] = [];
+  const fail = (fatal: string): ParseResult => ({ rows: [], errors: [], layout: "", dataDate, fatal, headers, unknown });
 
   const table = parseCsvText(text);
   if (table.length < 2) return fail("CSV 沒有資料列（需含標題列與至少一筆貼文）");
@@ -1093,10 +1232,19 @@ export function parseSocialCsv(
     return header.findIndex((h) => names.includes(h));
   };
   const idx = Object.fromEntries(Object.keys(ALIASES).map((k) => [k, col(k)])) as Record<string, number>;
+  headers = table[0].map((h) => h.replace(/^\uFEFF/, "").trim());
+  for (const [name, key] of Object.entries(opts.mapping ?? {})) {
+    const i = headers.indexOf(name);
+    if (i >= 0 && key in ALIASES) idx[key] = i;
+  }
+  const used = new Set(Object.values(idx));
+  unknown = headers.filter((h, i) => h && !used.has(i) && !/觸及率/.test(h));
+  const defaultPlatform = opts.platform ?? guess.platform;
   // 「觸及人數(IG)/瀏覽者(FB)」會被 normHeader 去掉括號 → 「觸及人數/瀏覽者」
   if (idx.time < 0) return fail("找不到「發文時間」欄位，請確認標題列（編碼需為 UTF-8，Excel 另存請選「CSV UTF-8」）");
-  if (idx.platform < 0 && !guess.platform) return fail("無法辨識平台：請加上「平台」欄（FB／IG），或在檔名加入 FB 或 IG");
-  const metricCols = ["views", "reach", "viewers", "combined", "engagement", "shares"].filter((k) => idx[k] >= 0);
+  if (idx.platform < 0 && !defaultPlatform) return fail("無法辨識平台：請加上「平台」欄（FB／IG），或在檔名加入 FB 或 IG");
+  const RESULT_COLS = ["views", "reach", "viewers", "combined", "engagement", "shares", "retention3s", "avgWatchSec", "avgWatchPct", "completionRate", "likes", "comments", "saves", "newFollowers"];
+  const metricCols = RESULT_COLS.filter((k) => idx[k] >= 0);
   if (!metricCols.length) return fail("找不到任何成效欄位（瀏覽次數、觸及人數、瀏覽者、互動…）");
 
   const layout = idx.combined >= 0 ? "觸及率格式（含追蹤者）" : idx.views >= 0 ? "貼文成效格式" : "自訂欄位";
@@ -1110,7 +1258,7 @@ export function parseSocialCsv(
     const line = i + 1;
     const pRaw = get("platform").toUpperCase();
     const platform: Platform | null =
-      pRaw === "FB" || pRaw.includes("FACEBOOK") ? "FB" : pRaw === "IG" || pRaw.includes("INSTAGRAM") ? "IG" : idx.platform < 0 ? guess.platform : null;
+      pRaw === "FB" || pRaw.includes("FACEBOOK") ? "FB" : pRaw === "IG" || pRaw.includes("INSTAGRAM") ? "IG" : idx.platform < 0 ? defaultPlatform : null;
     if (!platform) {
       errors.push({ line, reason: `平台「${get("platform")}」無法辨識（需 FB 或 IG）` });
       continue;
@@ -1122,9 +1270,9 @@ export function parseSocialCsv(
     }
     const nums: Record<string, number | undefined> = {};
     let bad = "";
-    for (const k of ["views", "reach", "viewers", "combined", "engagement", "shares", "followers"]) {
+    for (const k of [...RESULT_COLS, "followers"]) {
       if (idx[k] < 0) continue;
-      const v = parseNum(cells[idx[k]]);
+      const v = k === "avgWatchSec" ? parseSeconds(cells[idx[k]]) : parseNum(cells[idx[k]]);
       if (v === "bad") bad = k;
       else nums[k] = v;
     }
@@ -1139,12 +1287,13 @@ export function parseSocialCsv(
       if (platform === "IG") reach = reach ?? nums.combined;
       else viewers = viewers ?? nums.combined;
     }
-    if (nums.views === undefined && reach === undefined && viewers === undefined && nums.engagement === undefined) {
+    if (reach === undefined && viewers === undefined && RESULT_COLS.every((k) => nums[k] === undefined)) {
       errors.push({ line, reason: "沒有任何成效數字" });
       continue;
     }
     const formatRaw = get("format");
-    const format = normFormat(formatRaw);
+    // 沒有格式欄、檔名寫明 Reels → 視為 Reel
+    const format = idx.format < 0 && /reels?/i.test(opts.fileName ?? "") ? "Reel" : normFormat(formatRaw);
     const id = get("id");
     const key = id ? `${platform}|id:${id}` : `${platform}|${time.at}|${format}`;
     if (seen.has(key)) {
@@ -1154,8 +1303,14 @@ export function parseSocialCsv(
     seen.add(key);
     const title = get("title");
     const url = get("url");
+    const len = parseSeconds(get("length"));
+    const snapWindow = parseWindow(get("window"));
+    const extra: Partial<Snapshot> = {};
+    for (const k of ["retention3s", "avgWatchSec", "avgWatchPct", "completionRate", "likes", "comments", "saves", "newFollowers"] as const) {
+      if (nums[k] !== undefined) extra[k] = nums[k];
+    }
     rows.push({
-      post: { key, platform, at: time.at, format, formatRaw, ...(title ? { title } : {}), ...(url ? { url } : {}) },
+      post: { key, platform, at: time.at, format, formatRaw, ...(title ? { title } : {}), ...(url ? { url } : {}), ...(typeof len === "number" ? { lengthSec: len } : {}) },
       snap: {
         postKey: key,
         date: dataDate,
@@ -1165,11 +1320,15 @@ export function parseSocialCsv(
         engagement: nums.engagement,
         shares: nums.shares,
         followers: nums.followers,
+        ...extra,
+        ...(snapWindow ? { window: snapWindow } : {}),
       },
     });
   }
-  return { rows, errors, layout, dataDate };
+  return { rows, errors, layout, dataDate, headers, unknown };
 }
+
+const minutesApart = (a: string, b: string) => Math.abs(Date.parse(a.replace(" ", "T") + "Z") - Date.parse(b.replace(" ", "T") + "Z")) / 60000;
 
 // 合併匯入：同一貼文同一天只保留一份快照（缺的欄位補上，不重複計算）；不同日期保留為新快照
 export function mergeImport(
@@ -1185,19 +1344,44 @@ export function mergeImport(
   };
   let added = 0;
   let merged = 0;
-  for (const { post, snap } of parsed.rows) {
-    next.posts[post.key] = { ...next.posts[post.key], ...post };
+  // 先認出「匯入前就存在」的同一則貼文；同一份檔案內的兩列永遠視為不同貼文
+  const match = new Map<ParsedRow, string>();
+  const claimed = new Set(parsed.rows.map((r) => r.post.key).filter((k) => store.posts[k]));
+  for (const tolerance of [0, 1]) {
+    for (const row of parsed.rows) {
+      const post = row.post;
+      if (store.posts[post.key] || match.has(row)) continue;
+      // 不同匯出檔的時間可能差 1 分鐘，或沒有格式欄（其他）
+      const same = Object.values(store.posts).find(
+        (p) =>
+          !claimed.has(p.key) &&
+          p.platform === post.platform &&
+          ((!!post.url && p.url === post.url) ||
+            (minutesApart(p.at, post.at) <= tolerance && (p.format === post.format || p.format === "其他" || post.format === "其他")))
+      );
+      if (same) {
+        match.set(row, same.key);
+        claimed.add(same.key);
+      }
+    }
+  }
+  for (const row of parsed.rows) {
+    let { post, snap } = row;
+    const key = match.get(row);
+    if (key) {
+      post = { ...post, key };
+      snap = { ...snap, postKey: key };
+    }
+    const old0 = next.posts[post.key];
+    // 已知的格式不被「其他」蓋掉，時間以先匯入的為準
+    next.posts[post.key] = old0 ? { ...old0, ...post, at: old0.at, ...(post.format === "其他" ? { format: old0.format, formatRaw: old0.formatRaw } : {}) } : post;
     const sk = `${snap.postKey}@${snap.date}`;
     const old = next.snapshots[sk];
     if (!old) {
       next.snapshots[sk] = snap;
       added++;
     } else {
-      const filled: Snapshot = { ...old };
-      for (const k of ["views", "reach", "viewers", "engagement", "shares", "followers"] as const) {
-        if (filled[k] === undefined && snap[k] !== undefined) filled[k] = snap[k];
-      }
-      next.snapshots[sk] = filled;
+      next.snapshots[sk] = fillSnapshot(old, snap);
       merged++;
     }
   }
@@ -1208,47 +1392,116 @@ export function mergeImport(
   return { store: next, added, merged };
 }
 
-export interface LatestPost extends Post {
+export type MetricValues = Partial<Record<MetricName, number>>;
+
+export interface LatestPost extends Post, MetricValues {
   date: string; // 最新快照日期
   episode: string | null;
-  views?: number;
-  reach?: number;
-  viewers?: number;
-  engagement?: number;
-  shares?: number;
-  followers?: number;
+  variant: Variant | null;
   snapshotCount: number;
+  snaps: Snapshot[]; // 依日期排序
 }
 
-// 每則貼文只取「最新一份快照」做統計（舊快照只用來看成長，不重複計算）
+// 每則貼文每個指標取「最近一次有提供的值」（累積值，不跨日期相加）
 export function latestPosts(store: SocialStore): LatestPost[] {
-  const best = new Map<string, { snap: Snapshot; count: number }>();
-  for (const s of Object.values(store.snapshots)) {
-    const cur = best.get(s.postKey);
-    if (!cur) best.set(s.postKey, { snap: s, count: 1 });
-    else best.set(s.postKey, { snap: s.date > cur.snap.date ? s : cur.snap, count: cur.count + 1 });
-  }
+  const byPost = new Map<string, Snapshot[]>();
+  for (const s of Object.values(store.snapshots)) byPost.set(s.postKey, [...(byPost.get(s.postKey) ?? []), s]);
+  const records = Object.values(store.episodes ?? {});
   const out: LatestPost[] = [];
-  for (const [k, { snap, count }] of best) {
+  for (const [k, snaps] of byPost) {
     const p = store.posts[k];
     if (!p) continue;
+    snaps.sort((a, b) => a.date.localeCompare(b.date));
+    const values: MetricValues = {};
+    for (const s of snaps) for (const m of METRIC_KEYS) if (s[m] !== undefined) values[m] = s[m];
+    // 集數紀錄裡填了同一個影片網址 → 直接認定集數與版本
+    const rec = p.url ? records.find((r) => sameUrl(p.url!, p.platform === "FB" ? r.fbUrl : r.igUrl)) : undefined;
     out.push({
       ...p,
-      date: snap.date,
-      episode: store.overrides[k] ?? extractEpisode(p.title, p.url),
-      views: snap.views,
-      reach: snap.reach,
-      viewers: snap.viewers,
-      engagement: snap.engagement,
-      shares: snap.shares,
-      followers: snap.followers,
-      snapshotCount: count,
+      ...values,
+      date: snaps[snaps.length - 1].date,
+      episode: store.overrides[k] || (rec?.episode ?? extractEpisode(p.title, p.url)),
+      variant: (rec?.variant || extractVariant(p.title)) ?? null,
+      snapshotCount: snaps.length,
+      snaps,
     });
   }
   // 追蹤者：單則貼文快照沒填時，用同平台最新的追蹤者數
   const f = followersByPlatform(store);
   for (const p of out) if (p.followers === undefined) p.followers = f[p.platform].latest ?? undefined;
   return out.sort((a, b) => b.at.localeCompare(a.at));
+}
+
+const sameUrl = (a: string, b: string) => {
+  const n = (u: string) => u.trim().replace(/[?#].*$/, "").replace(/\/+$/, "").toLowerCase();
+  return !!b.trim() && n(a) === n(b);
+};
+
+// 指定統計時點的快照：CSV 有標示就用標示，否則只接受「資料日期剛好是發文後第 1／3／7 天」；沒有就不補算
+export function windowSnapshot(p: LatestPost, w: SnapWindow): Snapshot | null {
+  const days = SNAP_WINDOWS.find((x) => x.key === w)!.days;
+  return (
+    p.snaps.find((s) => s.window === w) ??
+    p.snaps.find((s) => !s.window && daysBetween(p.at.slice(0, 10), s.date) - 1 === days) ??
+    null
+  );
+}
+
+export function perThousandReach(newFollowers: number | undefined, reach: number | undefined): number | null {
+  return newFollowers !== undefined && reach ? Math.round((newFollowers / reach) * 10000) / 10 : null;
+}
+
+export interface ReviewResult {
+  best: string[];
+  weak: string[];
+  dropoff: string[];
+  keep: string[];
+  nextTest: string;
+}
+
+const postName = (p: LatestPost) => `${p.platform} ${p.episode ?? p.at.slice(5, 10)}${p.variant ? ` ${p.variant}版` : ""}`;
+
+// 短影音週檢討：同平台內比較；樣本不足就直說
+export function reviewReels(all: LatestPost[], records: EpisodeRecord[], today: string = taipeiDate()): ReviewResult {
+  const reels = all.filter((p) => p.format === "Reel");
+  const recent = reels.filter((p) => p.at.slice(0, 10) >= shiftDate(today, -13));
+  const best: string[] = [];
+  const weak: string[] = [];
+  const dropoff: string[] = [];
+  for (const pf of ["FB", "IG"] as Platform[]) {
+    const g = recent.filter((p) => p.platform === pf && primaryRatio(p) !== null).sort((a, b) => primaryRatio(b)! - primaryRatio(a)!);
+    if (g.length < 3) {
+      best.push(`${pf}：近 14 天可比較的短影音只有 ${g.length} 支，樣本不足。`);
+      continue;
+    }
+    const top = g[0];
+    const low = g[g.length - 1];
+    best.push(`${postName(top)}（${primaryCount(top)} ${pf === "IG" ? "觸及" : "瀏覽者"}）`);
+    weak.push(`${postName(low)}（${primaryCount(low)} ${pf === "IG" ? "觸及" : "瀏覽者"}）`);
+    if (low.retention3s !== undefined && low.retention3s < 50) dropoff.push(`${postName(low)}：前段觀看留存 ${low.retention3s}%，開場可能沒抓住觀眾。`);
+    if (low.avgWatchPct !== undefined && low.avgWatchPct < 50) dropoff.push(`${postName(low)}：平均只看 ${low.avgWatchPct}%，中段節奏或長度值得檢查。`);
+  }
+  if (!dropoff.length) dropoff.push("沒有足夠的留存／觀看百分比資料，無法判斷流失原因。");
+
+  const keep: string[] = [];
+  for (const [label, pick] of [["角色", (r: EpisodeRecord) => r.character], ["劇情類型", (r: EpisodeRecord) => r.genre]] as const) {
+    const groups = new Map<string, number[]>();
+    for (const r of records) {
+      const name = pick(r).trim();
+      if (!name) continue;
+      for (const p of reels) {
+        // 只用 IG（觸及）比較，避免混用兩個平台的定義
+        if (p.platform !== "IG" || p.episode !== r.episode || (r.variant && p.variant !== r.variant)) continue;
+        const v = primaryRatio(p);
+        if (v !== null) groups.set(name, [...(groups.get(name) ?? []), v]);
+      }
+    }
+    const ok = [...groups].filter(([, v]) => v.length >= 3).sort((a, b) => median(b[1])! - median(a[1])!);
+    keep.push(ok.length ? `${label}：${ok[0][0]}（IG 中位數 ${Math.round(median(ok[0][1])!)}%，${ok[0][1].length} 支）` : `${label}：各組不到 3 支，樣本不足。`);
+  }
+  const tested = new Set(records.map((r) => r.testItem).filter(Boolean));
+  const next = TEST_ITEMS.find((t) => !tested.has(t));
+  return { best, weak: weak.length ? weak : ["樣本不足"], dropoff, keep, nextTest: next ? `${next}：做 A、B 兩版，其他條件盡量相同。` : "七個項目都測過了，請重測樣本最少的項目。" };
 }
 
 export function followersByPlatform(store: SocialStore): Record<Platform, { latest: number | null; latestDate: string | null; net: number | null }> {

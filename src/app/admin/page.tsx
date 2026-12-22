@@ -27,6 +27,7 @@ interface Inquiry {
   purpose: string;
   expectedDelivery: string;
   fileNames: string[];
+  files?: { name: string; pathname: string }[];
   status: string;
   assignee: string;
   officialQuote: number;
@@ -96,6 +97,23 @@ function AdminPanel() {
       setWebhookUrl(storedWebhook);
     }
   }, []);
+
+  const downloadFile = async (file: { name: string; pathname: string }) => {
+    try {
+      const res = await fetch(`/api/uploads?pathname=${encodeURIComponent(file.pathname)}`, {
+        headers: { "x-admin-key": getAdminKey() },
+      });
+      if (!res.ok) throw new Error(String(res.status));
+      const url = URL.createObjectURL(await res.blob());
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = file.name;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch {
+      alert("檔案下載失敗，請重試。");
+    }
+  };
 
   const handleOpenEdit = (inq: Inquiry) => {
     setSelectedInquiry(inq);
@@ -541,7 +559,7 @@ function AdminPanel() {
       {/* Edit Detail Modal Dialog */}
       {selectedInquiry && (
         <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
-          <div className="bg-white rounded-3xl border border-brand-border max-w-4xl w-full shadow-2xl overflow-hidden max-h-[90vh] flex flex-col animate-bubble">
+          <div className="bg-white rounded-3xl border border-brand-border max-w-4xl w-full shadow-2xl overflow-hidden max-h-[90vh] flex flex-col">
             {/* Modal Header */}
             <div className="p-5 border-b border-gray-100 bg-gray-50/80 flex justify-between items-center">
               <div>
@@ -644,14 +662,18 @@ function AdminPanel() {
                     </div>
                     <div>
                       <span className="block text-[10px] text-gray-400">客戶上傳檔案 ({selectedInquiry.fileNames.length})</span>
-                      {selectedInquiry.fileNames.length > 0 ? (
+                      {selectedInquiry.files?.length ? (
                         <div className="flex flex-wrap gap-2 mt-1">
-                          {selectedInquiry.fileNames.map((fn, idx) => (
-                            <span key={idx} className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-gray-100 hover:bg-gray-200 cursor-pointer rounded-lg border border-gray-200 text-gray-700 text-[10px] font-mono">
-                              📄 {fn}
-                            </span>
+                          {selectedInquiry.files.map((file) => (
+                            <button key={file.pathname} type="button" onClick={() => downloadFile(file)} className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-gray-100 hover:bg-gray-200 cursor-pointer rounded-lg border border-gray-200 text-gray-700 text-[10px] font-mono">
+                              ⬇️ {file.name}
+                            </button>
                           ))}
                         </div>
+                      ) : selectedInquiry.fileNames.length > 0 ? (
+                        <p className="text-red-500 font-bold">
+                          {selectedInquiry.fileNames.join("、")}（檔案未上傳，請向客戶索取）
+                        </p>
                       ) : (
                         <p className="text-gray-400 font-bold">無檔案上傳</p>
                       )}

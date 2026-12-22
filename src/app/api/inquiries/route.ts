@@ -3,10 +3,12 @@ import { isAuthed } from "@/lib/adminAuth";
 import fs from "fs";
 import nodemailer from "nodemailer";
 import path from "path";
+import { readPrivate, writePrivate } from "@/lib/privateStore";
+import { cleanFiles, type InquiryFile } from "@/lib/uploads";
 
 const filePath = path.join(process.cwd(), "src/data/inquiries.json");
 const INQUIRIES_BLOB = "inquiries.json";
-const inquiryNotificationEmail = "sophia_chen@microjet.com.tw";
+const inquiryNotificationEmail = ["sophia_chen@microjet.com.tw", "yumancheng123@gmail.com"];
 
 // 是否已設定 Vercel Blob（線上永久儲存）；未設定則用本機檔案 + 記憶體備援
 const hasBlob = () => !!process.env.BLOB_READ_WRITE_TOKEN;
@@ -36,6 +38,7 @@ export interface InquiryRecord {
   purpose?: string;
   expectedDelivery?: string;
   fileNames?: string[];
+  files?: InquiryFile[];
   status?: string;
   assignee?: string;
   officialQuote?: number;
@@ -47,6 +50,15 @@ let memoryInquiries: InquiryRecord[] = [];
 
 // 讀取詢價單（與 cases 相同的 Blob 雙軌策略）
 export async function readInquiries(): Promise<InquiryRecord[]> {
+  // 個資存 private store。讀取失敗直接丟錯，避免用空清單覆蓋歷史資料
+  if (process.env.PRIVATE_BLOB_READ_WRITE_TOKEN) {
+    const text = await readPrivate(INQUIRIES_BLOB);
+    if (text !== null) return JSON.parse(text);
+    // 第一次：把舊的公開檔搬過來（公開檔保留，確認無誤後由管理者手動刪除）
+    const legacy = await readLegacyPublic();
+    await writePrivate(INQUIRIES_BLOB, JSON.stringify(legacy, null, 2));
+    return legacy;
+  }
   if (hasBlob()) {
     try {
       const { list } = await import("@vercel/blob");
@@ -71,9 +83,24 @@ export async function readInquiries(): Promise<InquiryRecord[]> {
   return memoryInquiries;
 }
 
+async function readLegacyPublic(): Promise<InquiryRecord[]> {
+  if (!hasBlob()) return [];
+  const { list } = await import("@vercel/blob");
+  const { blobs } = await list({ prefix: INQUIRIES_BLOB });
+  const target = blobs.find((b) => b.pathname === INQUIRIES_BLOB);
+  if (!target) return [];
+  const res = await fetch(target.url, { cache: "no-store" });
+  if (!res.ok) throw new Error(`讀取舊詢價資料失敗（${res.status}）`);
+  return await res.json();
+}
+
 // 寫入詢價單
 export async function saveInquiries(inquiries: InquiryRecord[]) {
   memoryInquiries = inquiries;
+  if (process.env.PRIVATE_BLOB_READ_WRITE_TOKEN) {
+    await writePrivate(INQUIRIES_BLOB, JSON.stringify(inquiries, null, 2));
+    return true;
+  }
   if (hasBlob()) {
     try {
       const { put } = await import("@vercel/blob");
@@ -240,6 +267,7 @@ export async function POST(request: Request) {
       purpose: body.purpose || "",
       expectedDelivery: body.expectedDelivery || "",
       fileNames: body.fileNames || [],
+      files: cleanFiles(body.files),
       // Administrative fields
       status: "待回覆",
       assignee: "",

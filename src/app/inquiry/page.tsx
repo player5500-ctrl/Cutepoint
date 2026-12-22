@@ -4,6 +4,8 @@ import { useState, useEffect, useRef, Suspense } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import QChan from "@/components/QChan";
 import { safeTrackEvent } from "@/lib/analytics";
+import { upload } from "@vercel/blob/client";
+import { fileExt, isAllowedFile, MAX_UPLOAD_BYTES, MAX_UPLOAD_FILES } from "@/lib/uploads";
 
 const productTypes = [
   "Q版人像公仔",
@@ -55,7 +57,7 @@ function InquiryFormContent() {
   const [notes, setNotes] = useState("");
   
   // File uploads
-  const [uploadedFiles, setUploadedFiles] = useState<{ name: string; size: string; previewUrl?: string }[]>([]);
+  const [uploadedFiles, setUploadedFiles] = useState<{ name: string; size: string; previewUrl?: string; file: File }[]>([]);
   const [isDragging, setIsDragging] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [formError, setFormError] = useState("");
@@ -133,13 +135,22 @@ function InquiryFormContent() {
   };
 
   const addFiles = (filesList: FileList) => {
-    const newFiles = Array.from(filesList).map((file) => {
+    const picked = Array.from(filesList);
+    const valid = picked.filter((f) => isAllowedFile(f.name) && f.size <= MAX_UPLOAD_BYTES);
+    const room = MAX_UPLOAD_FILES - uploadedFiles.length;
+    setFormError(
+      valid.length < picked.length || valid.length > room
+        ? `部分檔案未加入：僅支援 JPG、PNG、WEBP、HEIC、STL、OBJ，單檔 20MB 以內，最多 ${MAX_UPLOAD_FILES} 個。`
+        : "",
+    );
+    const newFiles = valid.slice(0, room).map((file) => {
       const sizeMb = (file.size / (1024 * 1024)).toFixed(2);
       const isImage = file.type.startsWith("image/");
       return {
         name: file.name,
         size: `${sizeMb} MB`,
         previewUrl: isImage ? URL.createObjectURL(file) : undefined,
+        file,
       };
     });
     setUploadedFiles((prev) => [...prev, ...newFiles]);
@@ -195,6 +206,19 @@ function InquiryFormContent() {
     setIsSubmitting(true);
 
     try {
+      // 先上傳附件，全部成功才送出詢價單
+      const files = await Promise.all(
+        uploadedFiles.map(async ({ name: fileName, file }) => {
+          const blob = await upload(`inquiries/${crypto.randomUUID()}.${fileExt(fileName)}`, file, {
+            access: "private",
+            handleUploadUrl: "/api/uploads",
+          }).catch(() => {
+            throw new Error("檔案上傳失敗。請重試；或移除檔案後送出，再用 LINE 傳照片給我們。");
+          });
+          return { name: fileName, pathname: blob.pathname };
+        }),
+      );
+
       const response = await fetch("/api/inquiries", {
         method: "POST",
         headers: {
@@ -221,6 +245,7 @@ function InquiryFormContent() {
           expectedDelivery,
           notes,
           fileNames: uploadedFiles.map((f) => f.name),
+          files,
         }),
       });
 
@@ -237,7 +262,7 @@ function InquiryFormContent() {
           size,
           quantity,
           complexity,
-          source: "inquiry_form",
+          cta_source: "inquiry_form",
           page_path: "/inquiry",
         });
       }
@@ -533,7 +558,7 @@ function InquiryFormContent() {
             <div className="space-y-2">
               <span className="text-3xl block">📤</span>
               <p className="text-xs font-bold text-brand-dark">點擊此處或拖曳檔案至此</p>
-              <p className="text-[10px] text-brand-muted font-semibold">支援 JPG, PNG, STL, OBJ (最大 20MB)</p>
+              <p className="text-[10px] text-brand-muted font-semibold">支援 JPG, PNG, WEBP, HEIC, STL, OBJ (單檔最大 20MB，最多 5 個)</p>
             </div>
           </div>
 

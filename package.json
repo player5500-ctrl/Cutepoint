@@ -7,7 +7,7 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "check:analytics": "node --experimental-strip-types scripts/check-analytics.mjs"
+    "check:analytics": "node --experimental-strip-types scripts/check-analytics.mjs && node --experimental-strip-types scripts/check-social-v2.mjs && node --experimental-strip-types scripts/check-uploads.mjs"
   },
   "dependencies": {
     "@vercel/blob": "^2.4.0",

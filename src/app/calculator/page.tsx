@@ -289,7 +289,7 @@ function CalculatorContent() {
         complexity,
         own_file: hasOwnFile,
         urgent: isUrgent,
-        source,
+        cta_source: source,
         page_path: "/calculator",
       });
     },
@@ -309,7 +309,7 @@ function CalculatorContent() {
   // 一鍵把試算結果帶到 LINE，縮短轉換路徑
   const handleAskOnLine = () => {
     trackCalculateOnce("line_cta");
-    safeTrackEvent("click_line", { source: "calculator", page_path: "/calculator" });
+    safeTrackEvent("click_line", { cta_source: "calculator", page_path: "/calculator" });
     const addons = [
       needGlassSmall && "玻璃罩(小)",
       needGlassLarge && "玻璃罩(大)",

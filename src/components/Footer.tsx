@@ -78,7 +78,7 @@ export default function Footer() {
                 <TrackedLink
                   href={LINE_URL}
                   event="click_line"
-                  params={{ source: "footer" }}
+                  params={{ cta_source: "footer" }}
                   className="hover:text-brand-orange transition-colors break-all"
                 >
                   {LINE_URL}
@@ -89,7 +89,7 @@ export default function Footer() {
                 <TrackedLink
                   href={FACEBOOK_URL}
                   event="click_facebook"
-                  params={{ source: "footer" }}
+                  params={{ cta_source: "footer" }}
                   className="hover:text-brand-orange transition-colors break-all"
                 >
                   萌點3D 粉絲頁

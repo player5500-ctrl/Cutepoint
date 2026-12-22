@@ -14,10 +14,11 @@ export default function PostHelper() {
   const [text, setText] = useState("");
   const [episode, setEpisode] = useState("");
   const [activity, setActivity] = useState("");
+  const [variant, setVariant] = useState<"" | "A" | "B">("");
   const [copied, setCopied] = useState<CopyKey | "">("");
   const [manual, setManual] = useState<string>(""); // 剪貼簿失敗時，顯示可手動複製的內容
 
-  const pack = useMemo(() => composePost({ text, episode, activity: activity || undefined }), [text, episode, activity]);
+  const pack = useMemo(() => composePost({ text, episode, activity: activity || undefined, variant: variant || undefined }), [text, episode, activity, variant]);
   const ready = text.trim() !== "" && !pack.error;
   // 個人檔案網址與文案無關，永遠可複製
   const bioUrl = useMemo(() => composePost({ text: "x" }).bioUrl, []);
@@ -138,7 +139,15 @@ export default function PostHelper() {
 
       <details>
         <summary className="text-[11px] font-bold text-brand-muted cursor-pointer">辨識不對？手動修正</summary>
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mt-2">
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mt-2">
+          <label className="space-y-1 text-[11px] font-bold text-brand-muted">
+            A/B 測試版本（文案含「A版」「版本B」會自動辨識）
+            <select value={variant} onChange={(e) => setVariant(e.target.value as "" | "A" | "B")} className="w-full border border-brand-border rounded-xl px-3 py-2 text-sm font-semibold text-brand-dark bg-white">
+              <option value="">自動辨識</option>
+              <option>A</option>
+              <option>B</option>
+            </select>
+          </label>
           <label className="space-y-1 text-[11px] font-bold text-brand-muted">
             活動
             <select

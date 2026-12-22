@@ -3,13 +3,20 @@
 // 社群貼文模組：FB／IG 貼文 CSV 匯入（自動辨識欄位 → 驗證 → 去重合併 → 重新計算）、
 // 平台比較、熱門貼文、《鳥事四起》集數、最佳發文時間。
 // 統計邏輯全部在 @/lib/socialAnalytics（純函式，有 npm run check:analytics 檢查）。
-// ponytail: 貼文資料只存在這台瀏覽器的 localStorage；要跨裝置再改存 Vercel Blob（換裝置需重新匯入）。
+// 資料存伺服器私有空間（/api/admin/social），localStorage 只當離線暫存；舊的本機資料會自動合併上傳。
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { getAdminKey } from "@/components/AdminGate";
 import {
   MATURE_DAYS,
   WEEKDAY_LABEL,
+  FIELD_LABEL,
+  SNAP_WINDOWS,
   emptyStore,
+  mergeStores,
+  normalizeStore,
+  perThousandReach,
+  windowSnapshot,
   extractEpisode,
   followersByPlatform,
   groupStat,
@@ -28,6 +35,9 @@ import {
   type Period,
   type Platform,
   type SocialStore,
+  type EpisodeRecord,
+  type ParseResult,
+  recordKey,
 } from "@/lib/socialAnalytics";
 
 const STORE_KEY = "cp_social_v2";
@@ -42,7 +52,7 @@ function readStore(): SocialStore {
     const saved = localStorage.getItem(STORE_KEY);
     if (saved) {
       const s = JSON.parse(saved) as SocialStore;
-      if (s?.version === 2 && s.posts && s.snapshots) return { ...emptyStore(), ...s };
+      if (s?.version === 2 && s.posts && s.snapshots) return normalizeStore(s);
     }
     // 舊版資料自動搬移：資料日期取 CSV 內最新一則貼文的日期（不寫死）
     const old = localStorage.getItem(OLD_KEY);
@@ -85,83 +95,142 @@ function decodeCsv(buf: ArrayBuffer): string {
   }
 }
 
+export type SyncState = "loading" | "saved" | "saving" | "local";
+export interface ImportOptions {
+  dataDate?: string;
+  mapping?: Record<string, string>;
+  platform?: Platform;
+}
+export interface Preview extends ParseResult {
+  file: string;
+  text: string;
+  added: number;
+  duplicate: number;
+}
+
 export interface SocialApi {
   store: SocialStore;
   posts: LatestPost[];
   lastImportDate: string | null; // 最近一次匯入的資料日期；從未匯入 = null
+  sync: SyncState;
+  syncError: string;
   setOverride: (postKey: string, ep: string) => void;
-  importFile: (file: File, dataDate?: string) => Promise<ImportReport>;
-  clear: () => void;
-}
-
-export interface ImportReport {
-  ok: boolean;
-  message: string;
-  layout?: string;
-  dataDate?: string;
-  added?: number;
-  merged?: number;
-  errors?: { line: number; reason: string }[];
-  saveFailed?: boolean;
+  saveEpisode: (r: EpisodeRecord) => void;
+  preview: (file: File, opts: ImportOptions) => Promise<Preview>;
+  commitImport: (p: Preview) => Promise<boolean>;
+  retry: () => void;
+  download: () => void;
 }
 
 export function useSocialStore(): SocialApi {
   const [store, setStore] = useState<SocialStore>(readStore);
+  const [sync, setSync] = useState<SyncState>("loading");
+  const [syncError, setSyncError] = useState("");
+  const latest = useRef(store);
   const posts = useMemo(() => latestPosts(store), [store]);
   const lastImportDate = store.imports.length ? store.imports[store.imports.length - 1].dataDate : null;
 
-  const commit = (next: SocialStore) => {
+  const apply = (next: SocialStore) => {
+    latest.current = next;
     setStore(next);
-    return writeStore(next);
+    writeStore(next);
+  };
+
+  // 送到伺服器合併；失敗時資料仍留在本機，下次自動再傳
+  const push = async (next: SocialStore, raw?: { name: string; text: string }): Promise<boolean> => {
+    try {
+      const res = await fetch("/api/admin/social", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "x-admin-key": getAdminKey() },
+        body: JSON.stringify({ store: next, raw }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(json.error || `HTTP ${res.status}`);
+      apply(mergeStores(latest.current, normalizeStore(json.store)));
+      setSync("saved");
+      setSyncError("");
+      return true;
+    } catch (e) {
+      setSync("local");
+      setSyncError(e instanceof Error ? e.message : "連線失敗");
+      return false;
+    }
+  };
+
+  const pull = async () => {
+    try {
+      const res = await fetch("/api/admin/social", { headers: { "x-admin-key": getAdminKey() }, cache: "no-store" });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(json.error || `HTTP ${res.status}`);
+      const server = normalizeStore(json.store);
+      const merged = mergeStores(server, latest.current);
+      apply(merged);
+      // 本機有伺服器沒有的資料（例如舊版只存瀏覽器的紀錄）→ 上傳
+      if (JSON.stringify(merged) !== JSON.stringify(mergeStores(server, emptyStore()))) await push(merged);
+      else {
+        setSync("saved");
+        setSyncError("");
+      }
+    } catch (e) {
+      setSync("local");
+      setSyncError(e instanceof Error ? e.message : "連線失敗");
+    }
+  };
+
+  useEffect(() => {
+    // pull 內的 setState 皆在 await 之後
+    pull();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const commit = (next: SocialStore, raw?: { name: string; text: string }) => {
+    apply(next);
+    setSync("saving");
+    return push(next, raw);
   };
 
   return {
     store,
     posts,
     lastImportDate,
+    sync,
+    syncError,
     setOverride: (postKey, ep) => {
-      const overrides = { ...store.overrides };
-      const norm = extractEpisode(ep);
-      if (norm) overrides[postKey] = norm;
-      else delete overrides[postKey];
-      commit({ ...store, overrides });
+      const norm = extractEpisode(ep) ?? "";
+      if (norm === (store.overrides[postKey] ?? "")) return;
+      // 清除以空字串保存，合併時才蓋得掉伺服器舊值
+      commit({ ...store, overrides: { ...store.overrides, [postKey]: norm } });
     },
-    importFile: async (file, dataDate) => {
-      try {
-        const text = decodeCsv(await file.arrayBuffer());
-        const parsed = parseSocialCsv(text, { fileName: file.name, today: taipeiDate(), dataDate });
-        if (parsed.fatal) return { ok: false, message: parsed.fatal };
-        if (!parsed.rows.length) {
-          return { ok: false, message: "沒有可匯入的貼文", errors: parsed.errors, layout: parsed.layout };
-        }
-        const r = mergeImport(store, parsed, file.name, new Date().toISOString());
-        const saved = commit(r.store);
-        return {
-          ok: true,
-          message: "匯入完成，統計已重新計算",
-          layout: parsed.layout,
-          dataDate: parsed.dataDate,
-          added: r.added,
-          merged: r.merged,
-          errors: parsed.errors,
-          saveFailed: !saved,
-        };
-      } catch (e) {
-        return { ok: false, message: e instanceof Error ? e.message : "讀取失敗" };
-      }
+    saveEpisode: (r) => {
+      commit({ ...store, episodes: { ...store.episodes, [recordKey(r)]: r } });
     },
-    clear: () => {
-      try {
-        localStorage.removeItem(STORE_KEY);
-      } catch {
-        /* ignore */
-      }
-      setStore(emptyStore());
+    preview: async (file, opts) => {
+      const text = decodeCsv(await file.arrayBuffer());
+      const parsed = parseSocialCsv(text, { fileName: file.name, today: taipeiDate(), ...opts });
+      const r = parsed.fatal ? { added: 0, merged: 0 } : mergeImport(store, parsed, file.name, "");
+      return { ...parsed, file: file.name, text, added: r.added, duplicate: r.merged };
+    },
+    commitImport: (p) => {
+      const r = mergeImport(latest.current, p, p.file, new Date().toISOString());
+      return commit(r.store, { name: p.file, text: p.text });
+    },
+    retry: () => {
+      setSync("loading");
+      pull();
+    },
+    download: () => {
+      const url = URL.createObjectURL(new Blob([JSON.stringify(latest.current, null, 2)], { type: "application/json" }));
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `社群資料備份_${taipeiDate()}.json`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
     },
   };
 }
 
 // ---------- 共用小元件 ----------
+const pct = (v: number | undefined) => (v === undefined ? NA : `${v}%`);
 const nf = (v: number | undefined | null) => (v === undefined || v === null ? NA : v.toLocaleString());
 
 function statText(s: GroupStat): string {
@@ -175,19 +244,54 @@ function inPeriod(p: LatestPost, period: Period): boolean {
 }
 
 // ---------- 匯入 ----------
+export function SyncStatus({ api }: { api: SocialApi }) {
+  const text = { loading: "資料讀取中…", saving: "儲存中…", saved: "✓ 已存到伺服器，換裝置也看得到", local: "⚠ 只存在這台瀏覽器" }[api.sync];
+  return (
+    <p role="status" className={`text-[11px] font-bold ${api.sync === "local" ? "text-amber-700" : "text-emerald-700"}`}>
+      {text}
+      {api.sync === "local" && (
+        <>
+          （{api.syncError}）{" "}
+          <button type="button" className="underline" onClick={api.retry}>
+            重試
+          </button>
+        </>
+      )}
+    </p>
+  );
+}
+
 export function SocialImport({ api }: { api: SocialApi }) {
-  const [report, setReport] = useState<ImportReport | null>(null);
-  const [dataDate, setDataDate] = useState("");
+  const [file, setFile] = useState<File | null>(null);
+  const [opts, setOpts] = useState<ImportOptions>({});
+  const [preview, setPreview] = useState<Preview | null>(null);
+  const [result, setResult] = useState("");
   const [busy, setBusy] = useState(false);
   const fb = api.posts.filter((p) => p.platform === "FB").length;
   const ig = api.posts.filter((p) => p.platform === "IG").length;
 
-  const onFile = async (file: File | undefined) => {
-    if (!file) return;
+  const run = async (f: File, next: ImportOptions) => {
+    setFile(f);
+    setOpts(next);
+    setResult("");
+    try {
+      setPreview(await api.preview(f, next));
+    } catch (e) {
+      setPreview(null);
+      setResult(`讀取失敗：${e instanceof Error ? e.message : "未知錯誤"}`);
+    }
+  };
+  const confirm = async () => {
+    if (!preview) return;
     setBusy(true);
-    setReport(await api.importFile(file, dataDate || undefined));
+    const saved = await api.commitImport(preview);
+    setResult(
+      `匯入完成：成功 ${preview.added}、重複 ${preview.duplicate}（不重算）、失敗 ${preview.errors.length}。${saved ? "" : "伺服器儲存失敗，目前只存在這台瀏覽器。"}`,
+    );
+    setPreview(null);
     setBusy(false);
   };
+  const select = "border border-brand-border rounded-lg px-2 py-1 text-xs bg-white";
 
   return (
     <div className="bg-white rounded-3xl border border-brand-border shadow-sm p-5 sm:p-6 space-y-3 min-w-0">
@@ -196,14 +300,15 @@ export function SocialImport({ api }: { api: SocialApi }) {
           <span>📥</span> 貼文資料匯入
         </h3>
         <label className="text-xs font-bold text-brand-muted flex flex-wrap items-center gap-2">
-          選擇 CSV（自動辨識平台與欄位）
+          選擇 CSV
           <input
             type="file"
             accept=".csv,text/csv"
-            disabled={busy}
+            disabled={busy || api.sync === "loading"}
             className="text-xs max-w-full"
             onChange={(e) => {
-              onFile(e.target.files?.[0]);
+              const f = e.target.files?.[0];
+              if (f) run(f, {});
               e.target.value = "";
             }}
           />
@@ -212,65 +317,103 @@ export function SocialImport({ api }: { api: SocialApi }) {
       <p className="text-[11px] font-semibold text-brand-muted leading-relaxed">
         {api.posts.length
           ? `目前 ${api.posts.length} 則貼文（FB ${fb}／IG ${ig}），最近資料日期 ${api.lastImportDate ?? NA}。`
-          : "尚未匯入貼文資料。支援週報的「貼文」與「觸及率」CSV；同一貼文同一天不會重複計算，不同日期會保留為新快照。"}
+          : "尚未匯入貼文資料。先預覽、再確認匯入；同一貼文同一天不會重複計算。"}
       </p>
-      {report && (
-        <div
-          role={report.ok ? "status" : "alert"}
-          className={`rounded-2xl border px-4 py-3 text-xs font-semibold space-y-1 ${
-            report.ok ? "bg-emerald-50 border-emerald-200 text-emerald-800" : "bg-red-50 border-red-200 text-red-700"
-          }`}
-        >
-          <p>
-            {report.ok ? "✓ " : "✗ "}
-            {report.message}
-          </p>
-          {report.ok && (
+      <SyncStatus api={api} />
+
+      {preview && file && (
+        <div className="rounded-2xl border border-brand-border bg-gray-50 p-3 space-y-2 text-xs font-semibold text-brand-dark">
+          <p className="font-black">預覽：{preview.file}</p>
+          {preview.fatal ? (
+            <p role="alert" className="text-red-700">{preview.fatal}</p>
+          ) : (
             <p>
-              格式：{report.layout}｜資料日期 {report.dataDate}｜新增 {report.added} 筆快照、合併 {report.merged} 筆（同日重複不重算）｜略過{" "}
-              {report.errors?.length ?? 0} 列
+              可新增 {preview.added}｜重複 {preview.duplicate}｜失敗 {preview.errors.length}｜資料日期 {preview.dataDate}
             </p>
           )}
-          {report.saveFailed && <p>已顯示，但瀏覽器無法儲存，下次需重新匯入。</p>}
-          {!!report.errors?.length && (
+          <div className="flex flex-wrap gap-3 text-[11px]">
+            <label className="flex items-center gap-1">
+              資料日期
+              <input type="date" className={select} value={opts.dataDate ?? preview.dataDate} onChange={(e) => run(file, { ...opts, dataDate: e.target.value })} />
+            </label>
+            <label className="flex items-center gap-1">
+              檔案沒有平台欄時
+              <select className={select} value={opts.platform ?? ""} onChange={(e) => run(file, { ...opts, platform: (e.target.value || undefined) as Platform | undefined })}>
+                <option value="">依檔名辨識</option>
+                <option value="FB">Facebook</option>
+                <option value="IG">Instagram</option>
+              </select>
+            </label>
+          </div>
+          {(!!preview.unknown?.length || !!Object.keys(opts.mapping ?? {}).length) && (
+            <details open={!!preview.fatal}>
+              <summary className="cursor-pointer">欄位對應（{preview.unknown?.length ?? 0} 欄未辨識）</summary>
+              <div className="mt-1 grid sm:grid-cols-2 gap-1.5">
+                {[...new Set([...Object.keys(opts.mapping ?? {}), ...(preview.unknown ?? [])])].map((h) => (
+                  <label key={h} className="flex items-center justify-between gap-2">
+                    <span className="truncate">{h}</span>
+                    <select
+                      className={select}
+                      value={opts.mapping?.[h] ?? ""}
+                      onChange={(e) => {
+                        const mapping = { ...opts.mapping };
+                        if (e.target.value) mapping[h] = e.target.value;
+                        else delete mapping[h];
+                        run(file, { ...opts, mapping });
+                      }}
+                    >
+                      <option value="">忽略</option>
+                      {Object.entries(FIELD_LABEL).map(([k, v]) => (
+                        <option key={k} value={k}>{v}</option>
+                      ))}
+                    </select>
+                  </label>
+                ))}
+              </div>
+            </details>
+          )}
+          {!!preview.rows.length && (
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[360px] text-[11px]">
+                <thead>
+                  <tr className="text-brand-muted text-left">
+                    <th>發文時間</th><th>平台</th><th>格式</th><th className="text-right">瀏覽</th><th className="text-right">觸及／瀏覽者</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {preview.rows.slice(0, 5).map((r) => (
+                    <tr key={r.post.key}>
+                      <td>{r.post.at}</td><td>{r.post.platform}</td><td>{r.post.format}</td>
+                      <td className="text-right">{nf(r.snap.views)}</td>
+                      <td className="text-right">{nf(r.snap.reach ?? r.snap.viewers)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              <p className="text-brand-muted">預覽前 5 筆，共 {preview.rows.length} 筆</p>
+            </div>
+          )}
+          {!!preview.errors.length && (
             <details>
-              <summary className="cursor-pointer">查看略過的列</summary>
-              <ul className="mt-1 list-disc pl-5 space-y-0.5">
-                {report.errors.slice(0, 20).map((e) => (
-                  <li key={e.line}>
-                    第 {e.line} 列：{e.reason}
-                  </li>
+              <summary className="cursor-pointer">查看失敗的列</summary>
+              <ul className="list-disc pl-5">
+                {preview.errors.slice(0, 20).map((e) => (
+                  <li key={e.line}>第 {e.line} 列：{e.reason}</li>
                 ))}
               </ul>
             </details>
           )}
+          <div className="flex gap-2">
+            <button type="button" disabled={busy || !preview.rows.length} onClick={confirm} className="px-4 py-2 rounded-full bg-brand-orange text-white font-bold disabled:opacity-40 min-h-[40px]">
+              確認匯入
+            </button>
+            <button type="button" onClick={() => setPreview(null)} className="px-4 py-2 rounded-full border border-brand-border bg-white font-bold min-h-[40px]">
+              取消
+            </button>
+          </div>
         </div>
       )}
-      <details>
-        <summary className="text-[11px] font-bold text-brand-muted cursor-pointer">進階</summary>
-        <div className="mt-2 flex flex-wrap items-center gap-3 text-[11px] font-semibold text-brand-muted">
-          <label className="flex items-center gap-2">
-            資料日期（預設取自檔名，沒有就用今天）
-            <input
-              type="date"
-              value={dataDate}
-              onChange={(e) => setDataDate(e.target.value)}
-              className="border border-brand-border rounded-lg px-2 py-1 text-xs"
-            />
-          </label>
-          {!!api.posts.length && (
-            <button
-              type="button"
-              className="underline text-red-600"
-              onClick={() => {
-                if (window.confirm("確定清除這台瀏覽器上的所有貼文資料？（不影響 CSV 原檔與 GA4）")) api.clear();
-              }}
-            >
-              清除本機貼文資料
-            </button>
-          )}
-        </div>
-      </details>
+      {result && <p role="status" className="text-xs font-bold text-emerald-800">{result}</p>}
     </div>
   );
 }
@@ -382,12 +525,26 @@ function PostDetail({ p, api }: { p: LatestPost; api: SocialApi }) {
     ["瀏覽者", nf(p.viewers)],
     ["互動", nf(p.engagement)],
     ["分享", nf(p.shares)],
+    ["按讚", nf(p.likes)],
+    ["留言", nf(p.comments)],
+    ["收藏", nf(p.saves)],
+    ["前段觀看留存", pct(p.retention3s)],
+    ["平均觀看時間", p.avgWatchSec === undefined ? NA : `${p.avgWatchSec} 秒`],
+    ["平均觀看百分比", pct(p.avgWatchPct)],
+    ["完播率", pct(p.completionRate)],
+    ["影片長度", p.lengthSec === undefined ? NA : `${p.lengthSec} 秒`],
+    ["新增追蹤者", nf(p.newFollowers)],
+    ["每千次觸及新增粉絲", nf(p.platform === "IG" ? perThousandReach(p.newFollowers, p.reach) : null)],
+    ...SNAP_WINDOWS.map((w): [string, string] => {
+      const snap = windowSnapshot(p, w.key);
+      return [`發布後 ${w.label}`, nf(snap && (p.platform === "IG" ? snap.reach : snap.viewers))];
+    }),
     ["相對追蹤者瀏覽比例", viewRatio(p) === null ? NA : `${Math.round(viewRatio(p)!)}%`],
     [p.platform === "IG" ? "相對追蹤者觸及比例" : "相對追蹤者瀏覽者比例", primaryRatio(p) === null ? NA : `${Math.round(primaryRatio(p)!)}%`],
     ["資料日期", `${p.date}（共 ${p.snapshotCount} 份快照）`],
   ];
   return (
-    <div className="mt-2 mb-3 rounded-2xl bg-gray-50 border border-gray-200 p-3 space-y-2 text-[11px] font-semibold text-brand-dark">
+    <div data-post={p.key} className="mt-2 mb-3 rounded-2xl bg-gray-50 border border-gray-200 p-3 space-y-2 text-[11px] font-semibold text-brand-dark">
       {p.title && <p className="break-words">{p.title}</p>}
       <dl className="grid grid-cols-2 gap-x-4 gap-y-1">
         {items.map(([k, v]) => (

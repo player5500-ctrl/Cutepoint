@@ -42,3 +42,6 @@ next-env.d.ts
 
 .vercel
 .env*
+
+# 本機私有資料
+/.data
