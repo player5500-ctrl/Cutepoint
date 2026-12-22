@@ -56,7 +56,8 @@ export async function readInquiries(): Promise<InquiryRecord[]> {
     if (text !== null) return JSON.parse(text);
     // 第一次：把舊的公開檔搬過來（公開檔保留，確認無誤後由管理者手動刪除）
     const legacy = await readLegacyPublic();
-    await writePrivate(INQUIRIES_BLOB, JSON.stringify(legacy, null, 2));
+    // 沒讀到任何舊資料就不寫入，下次仍會再嘗試搬移
+    if (legacy.length > 0) await writePrivate(INQUIRIES_BLOB, JSON.stringify(legacy, null, 2));
     return legacy;
   }
   if (hasBlob()) {
@@ -84,7 +85,11 @@ export async function readInquiries(): Promise<InquiryRecord[]> {
 }
 
 async function readLegacyPublic(): Promise<InquiryRecord[]> {
-  if (!hasBlob()) return [];
+  if (!hasBlob()) {
+    // 線上環境缺 token 時必須報錯，不可當成「沒有舊資料」
+    if (process.env.VERCEL) throw new Error("缺少 BLOB_READ_WRITE_TOKEN，無法搬移舊詢價資料");
+    return [];
+  }
   const { list } = await import("@vercel/blob");
   const { blobs } = await list({ prefix: INQUIRIES_BLOB });
   const target = blobs.find((b) => b.pathname === INQUIRIES_BLOB);
