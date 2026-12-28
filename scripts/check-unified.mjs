@@ -78,4 +78,13 @@ t("不足 3 支不排名", () => {
   assert.equal(w.sections.length, 7); assert.equal(w.actions.length, 3);
   assert.ok(w.sections[1].lines.join().includes("不排名"));
 });
+t("舊片不算缺失；清單顯示日期與文案而非內部代號", () => {
+  const old = make("old"); const r = make("222", "FB", "", "");
+  const store = { reels: { [old.id]: old, [r.id]: r }, lastSync: null };
+  const at30d = at(24 * 30);
+  const u = U.unify([old, r], []);
+  assert.ok(!U.qualityIssues(store, u.rows, u.duplicates, S.emptyStore(), at30d).some((i) => i.id === "snapshots"));
+  const fix = U.qualityIssues(store, u.rows, u.duplicates, S.emptyStore(), at30d).find((i) => i.id === "series").fix;
+  assert.ok(fix.includes("12/1 08:00") && fix.includes("（無文案）") && !fix.includes("FB:222"), fix);
+});
 console.log(process.exitCode ? `有檢查失敗（通過 ${n}）` : `check-unified ${n} 項 PASS`);

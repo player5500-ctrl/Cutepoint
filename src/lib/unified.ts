@@ -1,5 +1,5 @@
 // API（Meta）與 CSV 資料的統一檢視、數據品質檢查、短影音實驗比較、每週建議。純函式。
-import { abnormal, actualHours, quality, statusOf, taipeiDay, WIN_LABEL, type Platform, type Reel, type ReelStore, type Win } from "./reels.ts";
+import { abnormal, actualHours, quality, RECENT_DAYS, statusOf, taipeiDay, WIN_LABEL, type Platform, type Reel, type ReelStore, type Win } from "./reels.ts";
 import { categoryOf, extractEpisode, type Category, type EpisodeRecord, type LatestPost, type SocialStore } from "./socialAnalytics.ts";
 
 const taipeiAt = (iso: string) => new Date(Date.parse(iso) + 8 * 3600_000).toISOString().slice(0, 16).replace("T", " ");
@@ -103,7 +103,9 @@ export interface Issue {
 }
 
 const names = (a: string[]) => `${a.slice(0, 5).join("、")}${a.length > 5 ? ` 等 ${a.length} 支` : ""}`;
-const short = (r: { platform: string; title: string; key: string }) => `${r.platform} ${r.title.slice(0, 14) || r.key}`;
+// 清單上給人看的名稱：平台＋發布日期時間＋集數或文案開頭（不顯示內部代號）
+const short = (r: { platform: string; title: string; at: string; episode: string | null }) =>
+  `${r.platform} ${Number(r.at.slice(5, 7))}/${Number(r.at.slice(8, 10))} ${r.at.slice(11, 16)}${r.episode ? ` ${r.episode}` : ""} ${r.title.trim().slice(0, 14) || "（無文案）"}`;
 
 export function qualityIssues(reelStore: ReelStore, rows: Row[], duplicates: LatestPost[], social: SocialStore, now: Date): Issue[] {
   const out: Issue[] = [];
@@ -115,12 +117,14 @@ export function qualityIssues(reelStore: ReelStore, rows: Row[], duplicates: Lat
 
   let missing = 0;
   let late = 0;
-  for (const r of reels) for (const w of ["h24", "h72", "d7"] as Win[]) {
+  // 只看近期影片：更早的舊片快照已無法補抓，列出來只是雜訊
+  const recent = reels.filter((r) => now.getTime() - Date.parse(r.publishedAt) <= RECENT_DAYS * 86400_000);
+  for (const r of recent) for (const w of ["h24", "h72", "d7"] as Win[]) {
     const s = statusOf(r, w, now);
     if (s === "missing") missing++;
     if (s === "delayed" || s === "reference") late++;
   }
-  if (missing || late) add("snapshots", "info", `快照缺失 ${missing} 個、延遲或僅供參考 ${late} 個`, "目前每天 12:00 抓一次，多數快照會晚超過 2 小時；電腦沒開或 Meta 限流也會漏抓。", "預設排行只列標準快照；缺失的不會用現在的累計值回填。", "想提高標準快照比例，可把 Windows 排程改成每小時一次（免費，電腦需開機）。");
+  if (missing || late) add("snapshots", "info", `近 ${RECENT_DAYS} 天影片：快照缺失 ${missing} 個、延遲或僅供參考 ${late} 個`, "目前每天 12:00 抓一次，多數快照會晚超過 2 小時；電腦沒開或 Meta 限流也會漏抓。", "預設排行只列標準快照；缺失的不會用現在的累計值回填。", "想提高標準快照比例，可把 Windows 排程改成每小時一次（免費，電腦需開機）。");
 
   const seen = new Map<string, string>();
   const dupVideo: string[] = [];
