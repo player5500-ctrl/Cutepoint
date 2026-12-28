@@ -85,3 +85,17 @@ Register-ScheduledTask -Force -TaskName "Cutepoint短影音快照" -Action (New-
 - 正式詢價＝後端詢價單（含未刪除的測試單）；GA4 詢價事件另列參考。
 - 快照改為 24H／72H／7 天。
 - 分類（鳥生涼言／鳥事四起／3D商品影片／未分類）由文案自動判斷，Reels 卡片「分類」可改。
+
+## 社群商機（V2.1，2026-12-28）
+後台「社群商機」分頁：FB／IG 留言＋手動新增詢問。只看不回，回覆請按「開啟原始貼文」。
+
+**一次性授權**（缺權限時畫面顯示「未取得」，不會顯示 0）
+1. Meta Graph API Explorer 選原應用程式，保留原權限，加上 `pages_read_user_content`、`instagram_manage_comments`，產生權杖。
+2. 用戶權杖延長為長期權杖 → `me/accounts` 取**粉專權杖** → 偵錯確認類型 Page。
+3. 更新 Vercel `META_PAGE_ACCESS_TOKEN` → 重新部署 → 後台「手動同步」。
+
+**日常**：打開分頁，先處理「待確認／待回覆」；回完把狀態改「已回覆」。分類與狀態改過後，同步不會覆蓋。
+
+**同步**：`sync-reels.mjs` 先抓影片快照、再抓留言（每天 12:00）。每次讀 FB 貼文、FB Reels、IG 各一頁（25 篇、各 50 則），並多讀一頁舊貼文直到補完。不用 Webhooks（需應用程式上線、進階存取權、商家驗證）。
+
+**資料**：存 private Blob `social/leads.json`（另留上一版 `leads.prev.json`）。不存留言者姓名，只存帳號 ID 雜湊。「刪除這筆資料」後不會再抓回；原平台刪掉的留言不會自動同步刪除，需在後台手動刪。

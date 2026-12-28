@@ -1,41 +1,29 @@
-import { timingSafeEqual } from "crypto";
 import { NextResponse } from "next/server";
-import { isAuthed } from "@/lib/adminAuth";
 import { fetchMetrics, kindOf, listReels, metaReady, scrub } from "@/lib/metaReels";
-import { privateStoreReady, readPrivate, writePrivate } from "@/lib/privateStore";
+import { privateStoreReady } from "@/lib/privateStore";
+import { syncAllowed } from "@/lib/syncAuth";
+import { takeLock } from "@/lib/syncLock";
 import { applyCapture, backoffMs, dueWindows, planTargets, recordError, upsertVideo, type ErrKind, type Metrics, type Platform, type PlatformSync } from "@/lib/reels";
 import { loadReels, saveReels } from "@/lib/reelStore";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
-// 排程用專用金鑰（只回傳筆數）；後台按鈕用管理密碼
-function allowed(request: Request) {
-  const want = Buffer.from(process.env.SOCIAL_UPLOAD_TOKEN ?? "");
-  const got = Buffer.from(request.headers.get("x-upload-token") ?? "");
-  if (want.length >= 32 && got.length === want.length && timingSafeEqual(got, want)) return true;
-  if (process.env.VERCEL && !process.env.ADMIN_PASSWORD) return false;
-  return isAuthed(request);
-}
-
-// ponytail: 私有儲存沒有原子鎖，這個鎖只擋「連按兩次／排程剛好撞上」；函式最多跑 60 秒，逾 90 秒視為失效。
-const LOCK = process.env.VERCEL_ENV === "preview" ? "social/preview/reels.lock" : "social/reels.lock";
-
 export async function POST(request: Request) {
-  if (!allowed(request)) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  if (!syncAllowed(request)) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   if (!privateStoreReady()) return NextResponse.json({ error: "尚未設定私有儲存空間" }, { status: 503 });
   if (!metaReady()) return NextResponse.json({ error: "尚未設定 META_PAGE_ACCESS_TOKEN（設定後需重新部署）" }, { status: 503 });
+  let release: (() => Promise<void>) | null;
   try {
-    const held = Number(await readPrivate(LOCK));
-    if (held && Date.now() - held < 90_000) return NextResponse.json({ error: "同步正在進行中，請稍候再試" }, { status: 409 });
-    await writePrivate(LOCK, String(Date.now()));
+    release = await takeLock();
   } catch {
     return NextResponse.json({ error: "無法取得同步狀態，請稍後再試" }, { status: 503 });
   }
+  if (!release) return NextResponse.json({ error: "同步正在進行中，請稍候再試" }, { status: 409 });
   try {
     return await run(new URL(request.url).searchParams.get("all") === "1");
   } finally {
-    await writePrivate(LOCK, "0").catch(() => {});
+    await release();
   }
 }
 

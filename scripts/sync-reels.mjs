@@ -18,11 +18,23 @@ try {
   const tokenFile = path.join(os.homedir(), ".cutepoint-upload-token");
   const token = (process.env.SOCIAL_UPLOAD_TOKEN || (fs.existsSync(tokenFile) ? fs.readFileSync(tokenFile, "utf-8") : "")).trim();
   if (!token) throw new Error("找不到金鑰");
-  const res = await fetch(`${site}/api/admin/reels/sync`, { method: "POST", headers: { "x-upload-token": token }, signal: AbortSignal.timeout(90_000) });
-  const json = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(`HTTP ${res.status} ${json.error ?? ""}`);
-  log(`檢查 ${json.checked}｜新快照 ${json.snapshots}｜失敗 ${json.failed}${json.errors?.length ? `｜${json.errors.join("；")}` : ""}`);
-  if (json.failed || json.errors?.length) process.exitCode = 1;
+  const post = async (url) => {
+    const res = await fetch(`${site}${url}`, { method: "POST", headers: { "x-upload-token": token }, signal: AbortSignal.timeout(90_000) });
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(`HTTP ${res.status} ${json.error ?? ""}`);
+    return json;
+  };
+  // 影片快照優先；留言排在後面，快照失敗也仍會嘗試
+  try {
+    const json = await post("/api/admin/reels/sync");
+    log(`檢查 ${json.checked}｜新快照 ${json.snapshots}｜失敗 ${json.failed}${json.errors?.length ? `｜${json.errors.join("；")}` : ""}`);
+    if (json.failed || json.errors?.length) process.exitCode = 1;
+  } catch (e) {
+    log(`快照失敗｜${e.message}`);
+    process.exitCode = 1;
+  }
+  const leads = await post("/api/admin/leads/sync");
+  log(`新留言 ${leads.added}${leads.errors?.length ? `｜${leads.errors.join("；")}` : ""}`);
 } catch (e) {
   log(`失敗｜${e.message}`);
   process.exitCode = 1;

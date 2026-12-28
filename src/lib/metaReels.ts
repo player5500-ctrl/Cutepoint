@@ -1,6 +1,8 @@
 // Meta Graph API 取得 FB／IG Reels。只讀不寫；權杖只在伺服器端使用，不會回傳給瀏覽器或寫進紀錄。
 // 環境變數：META_PAGE_ACCESS_TOKEN（粉專存取權杖；舊名 META_PAGE_TOKEN 仍可用）、
 //           META_PAGE_ID、META_IG_USER_ID（沒設定時由權杖自動查出）。
+import { createHash } from "crypto";
+import type { Incoming } from "@/lib/leads";
 import { classify, num, parseFb, parseIg, type ErrKind, type Metrics, type VideoInfo } from "@/lib/reels";
 
 const VERSION = process.env.META_API_VERSION || "v25.0";
@@ -179,7 +181,8 @@ export async function fetchMetrics(platform: "FB" | "IG", videoId: string): Prom
 }
 
 // ---------- 連線檢查（後台「測試連線」用；只讀，不寫入任何資料） ----------
-export const WANT_SCOPES = ["pages_read_engagement", "read_insights", "instagram_basic", "instagram_manage_insights"];
+export const COMMENT_SCOPES = { FB: ["pages_read_engagement", "pages_read_user_content"], IG: ["instagram_basic", "instagram_manage_comments"] };
+export const WANT_SCOPES = ["pages_read_engagement", "read_insights", "instagram_basic", "instagram_manage_insights", "pages_read_user_content", "instagram_manage_comments"];
 export interface PlatformCheck {
   ok: boolean;
   name?: string;
@@ -271,5 +274,108 @@ export async function checkMeta(): Promise<MetaCheck> {
   }
   if (out.fb.kind === "token" || out.ig.kind === "token") out.token = { ...out.token, ok: false, kind: "token", message: KIND_TEXT.token };
   else if (!out.fb.ok && !out.ig.ok) out.token = { ...out.token, ok: false, message: "FB、IG 都讀不到，無法確認權杖是否有效" };
+  return out;
+}
+
+// ---------- 留言讀取（只讀；不回覆、不刪除、不隱藏） ----------
+const sha = (s: string) => createHash("sha256").update(s).digest("hex").slice(0, 16);
+
+export interface CommentPage {
+  comments: Incoming[];
+  next: string; // 更舊貼文的游標；"" ＝沒有了
+  hidden: number; // Meta 回報有留言、卻一則都讀不到的貼文數
+  truncated: number; // 留言超過一次讀取上限的貼文數
+}
+
+/** 一次請求讀一頁貼文（含各貼文最新 50 則留言）。source：FB 貼文／FB Reels／IG */
+export const COMMENT_SOURCES = [
+  { key: "fbPosts", platform: "FB" },
+  { key: "fbReels", platform: "FB" },
+  { key: "ig", platform: "IG" },
+] as const;
+export type CommentSource = (typeof COMMENT_SOURCES)[number]["key"];
+
+/** 權杖確定缺少的留言權限；查不到權限清單時回傳空陣列（以實際讀取結果為準） */
+export async function missingCommentScopes(): Promise<Record<"FB" | "IG", string[]>> {
+  try {
+    const d = (await graph(`debug_token?input_token=${encodeURIComponent(token())}`)).data ?? {};
+    if (Array.isArray(d.scopes)) {
+      return { FB: COMMENT_SCOPES.FB.filter((s) => !d.scopes.includes(s)), IG: COMMENT_SCOPES.IG.filter((s) => !d.scopes.includes(s)) };
+    }
+  } catch (e) {
+    if (kindOf(e) === "rate") throw e;
+  }
+  return { FB: [], IG: [] };
+}
+
+export async function ownAccounts(platform: "FB" | "IG"): Promise<{ id: string; username: string }> {
+  const page = await pageId();
+  if (platform === "FB") return { id: page, username: "" };
+  const ig = await igUserId(page);
+  if (!ig) throw new MetaError("notfound", "粉專沒有連結 Instagram 商業帳號，或權杖缺少權限");
+  return { id: ig, username: String((await graph(`${ig}?fields=username`)).username ?? "") };
+}
+
+export async function fetchComments(source: CommentSource, own: { id: string; username: string }, after = ""): Promise<CommentPage> {
+  const cursor = after ? `&after=${encodeURIComponent(after)}` : "";
+  const path =
+    source === "ig"
+      ? `${own.id}/media?fields=id,caption,permalink,comments_count,comments.limit(50){id,text,timestamp,from,username,replies.limit(50){id,text,timestamp,from,username}}&limit=25`
+      : `${own.id}/${source === "fbPosts" ? "published_posts?fields=id,message,permalink_url" : "video_reels?fields=id,description,permalink_url"},comments.filter(stream).order(reverse_chronological).limit(50).summary(true){id,message,created_time,from,parent}&limit=25`;
+  const json = await graph(path + cursor);
+  return parseComments(source, json, own);
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export function parseComments(source: CommentSource, json: any, own: { id: string; username: string }): CommentPage {
+  const out: CommentPage = { comments: [], next: json.paging?.next ? String(json.paging.cursors?.after ?? "") : "", hidden: 0, truncated: 0 };
+  const iso = (s: string) => new Date(s).toISOString();
+  for (const p of json.data ?? []) {
+    const ig = source === "ig";
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const list: any[] = p.comments?.data ?? [];
+    const total = ig ? (num(p.comments_count) ?? 0) : (num(p.comments?.summary?.total_count) ?? 0);
+    if (total > 0 && !list.length) out.hidden++;
+    if (p.comments?.paging?.next) out.truncated++;
+    const rawUrl = String((ig ? p.permalink : p.permalink_url) ?? "");
+    const post = {
+      platform: (ig ? "IG" : "FB") as "FB" | "IG",
+      postId: String(p.id),
+      postName: String((ig ? p.caption : source === "fbPosts" ? p.message : p.description) ?? "").slice(0, 120),
+      url: rawUrl ? new URL(rawUrl, "https://www.facebook.com").href : "",
+    };
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const mine = (c: any) => (ig ? (!!own.username && c.username === own.username) || c.from?.id === own.id : c.from?.id === own.id);
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const who = (c: any) => String(c.from?.id ?? c.username ?? "");
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const push = (c: any, replied: boolean | null) =>
+      out.comments.push({
+        ...post,
+        commentId: String(c.id),
+        text: String((ig ? c.text : c.message) ?? "").slice(0, 1000),
+        at: iso(ig ? c.timestamp : c.created_time),
+        author: who(c) ? sha(`${post.platform}:${who(c)}`) : "",
+        replied,
+      });
+    if (ig) {
+      for (const c of list) {
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        const replies: any[] = c.replies?.data ?? [];
+        const ownAt = replies.filter(mine).map((r) => iso(r.timestamp)).sort().pop() ?? "";
+        if (!mine(c)) push(c, !!ownAt);
+        for (const r of replies) if (!mine(r)) push(r, ownAt > iso(r.timestamp));
+      }
+    } else {
+      // Meta 沒給 from 時無法分辨哪則是粉專自己回的 → replied 不判斷
+      const known = list.every((c) => c.from?.id);
+      for (const c of list) {
+        if (mine(c)) continue;
+        const thread = String(c.parent?.id ?? c.id);
+        const replied = list.some((r) => mine(r) && String(r.parent?.id ?? "") === thread && iso(r.created_time) > iso(c.created_time));
+        push(c, known ? replied : null);
+      }
+    }
+  }
   return out;
 }
