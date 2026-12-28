@@ -4,7 +4,7 @@
 import { useEffect, useState } from "react";
 import { getAdminKey } from "@/components/AdminGate";
 import {
-  actualHours, dueWindows, growth, METRICS, MIN_SAMPLE, qualified, ranking, statusOf, STATUS_LABEL, taipeiDay, targetAt, WIN_LABEL, weeklySummary,
+  actualHours, dueWindows, growth, metricText, METRICS, MIN_SAMPLE, QUALITY_LABEL, qualified, ranking, statusOf, STATUS_LABEL, taipeiDay, targetAt, WIN_LABEL, weeklySummary,
   type Metrics, type Platform, type Reel, type ReelStore, type Status, type Tags, type Win,
 } from "@/lib/reels";
 import { CATEGORIES, categoryOf, coverage, rate } from "@/lib/socialAnalytics";
@@ -17,8 +17,8 @@ const box = "bg-white rounded-3xl border border-brand-border shadow-sm p-4 sm:p-
 const input = "border border-brand-border rounded-lg px-2 py-1.5 text-xs bg-white w-full min-h-[36px]";
 const btn = "min-h-[40px] px-4 rounded-full text-xs font-extrabold border border-brand-border bg-white hover:bg-gray-50 disabled:opacity-40";
 const TONE: Record<Status, string> = {
-  ok: "bg-emerald-100 text-emerald-800", late: "bg-amber-100 text-amber-800", pending: "bg-gray-100 text-gray-600",
-  due: "bg-blue-100 text-blue-800", failed: "bg-red-100 text-red-700", missing: "bg-gray-100 text-gray-500",
+  standard: "bg-emerald-100 text-emerald-800", delayed: "bg-amber-100 text-amber-800", reference: "bg-orange-100 text-orange-800", pending: "bg-gray-100 text-gray-600",
+  due: "bg-blue-100 text-blue-800", failed: "bg-red-100 text-red-700", missing: "bg-gray-100 text-gray-500", ignored: "bg-gray-100 text-gray-500",
 };
 const TRAFFIC = { unknown: "未標示", organic: "自然", paid: "付費" };
 const outroLabel = (s: number | null) => (s === null ? "" : `${s} 秒`);
@@ -78,6 +78,21 @@ function ReelCard({ r, now, act }: { r: Reel; now: Date; act: (body: object) => 
     ...WINS.map((w) => ({ key: w, label: WIN_LABEL[w], metrics: r.snapshots[w]?.metrics })),
     { key: "latest" as const, label: "最新累計", metrics: r.latest?.metrics },
   ];
+  if (r.ignored)
+    return (
+      <article className={`${box} text-xs font-semibold text-brand-muted`}>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="min-w-0">
+            <p className="font-black break-words">【{r.platform}】{r.title.slice(0, 80) || "（無文字）"}</p>
+            <p className="text-[11px]">
+              發布 {tw(r.publishedAt)}｜不追蹤：不再向 Meta 查詢，不列入排行與週摘要，已存的資料保留。
+              {r.url && <> ｜<a className="underline" href={r.url} target="_blank" rel="noreferrer">開啟影片</a></>}
+            </p>
+          </div>
+          <button className={btn} onClick={() => act({ id: r.id, action: "ignore", ignored: false })}>恢復追蹤</button>
+        </div>
+      </article>
+    );
   return (
     <article className={`${box} text-xs font-semibold text-brand-dark space-y-3`}>
       <div className="flex flex-wrap items-start justify-between gap-2">
@@ -91,6 +106,7 @@ function ReelCard({ r, now, act }: { r: Reel; now: Date; act: (body: object) => 
         <div className="flex gap-2">
           {!!due.length && <button className={btn} onClick={() => setEdit("manual")}>手動填寫 {due.map((w) => WIN_LABEL[w]).join("／")}</button>}
           <button className={btn} onClick={() => { setTags(r.tags); setEdit(edit === "tags" ? "" : "tags"); }}>分類</button>
+          <button className={btn} title="Meta 沒有這支的數據時使用；資料保留，可恢復" onClick={() => act({ id: r.id, action: "ignore", ignored: true })}>不追蹤這支</button>
         </div>
       </div>
 
@@ -119,7 +135,7 @@ function ReelCard({ r, now, act }: { r: Reel; now: Date; act: (body: object) => 
           <thead><tr className="text-brand-muted"><th className="text-left">指標</th>{columns.map((c) => <th key={c.key} className="text-right">{c.label}</th>)}</tr></thead>
           <tbody>
             {METRICS.map(([k, label]) => (
-              <tr key={k} className="border-t border-gray-100"><td>{label}</td>{columns.map((c) => <td key={c.key} className="text-right">{nf(c.metrics?.[k])}</td>)}</tr>
+              <tr key={k} className="border-t border-gray-100"><td>{label}</td>{columns.map((c) => <td key={c.key} className="text-right">{metricText(r, c.key, k, now)}</td>)}</tr>
             ))}
             <tr className="border-t border-gray-100">
               <td>分享率%</td>
@@ -138,10 +154,14 @@ function ReelCard({ r, now, act }: { r: Reel; now: Date; act: (body: object) => 
       {edit === "tags" && (
         <form className="space-y-2" onSubmit={(e) => { e.preventDefault(); save({ action: "tags", tags, lengthSec: len }); }}>
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+            {([["episode", "集數"], ["character", "主要角色"], ["productionTime", "製作時間"]] as const).map(([k, label]) => (
+              <label key={k} className="text-[11px]">{label}<input className={input} value={tags[k] ?? ""} onChange={(e) => setTags({ ...tags, [k]: e.target.value })} /></label>
+            ))}
+            <label className="text-[11px]">第一個笑點（秒）<input className={input} type="number" min="0" step="any" value={tags.firstLaughSec ?? ""} onChange={(e) => setTags({ ...tags, firstLaughSec: e.target.value === "" ? null : Number(e.target.value) })} /></label>
             <label className="text-[11px]">影片分類
-              <select className={input} value={(CATEGORIES as readonly string[]).includes(tags.category) ? tags.category : ""} onChange={(e) => setTags({ ...tags, category: e.target.value })}>
+              <select className={input} value={tags.category === "鳥生涼言" ? "鳥有歪理" : (CATEGORIES as readonly string[]).includes(tags.category) ? tags.category : ""} onChange={(e) => setTags({ ...tags, category: e.target.value })}>
                 <option value="">自動判斷（{categoryOf(r.title)}）</option>
-                {CATEGORIES.map((c) => <option key={c}>{c}</option>)}
+                {CATEGORIES.filter((c) => c !== "未分類").map((c) => <option key={c}>{c}</option>)}
               </select>
             </label>
             {([["plot", "劇情類型"], ["opening", "開場方式"]] as const).map(([k, label]) => (
@@ -179,6 +199,7 @@ export default function ReelTracker() {
   const [now, setNow] = useState(() => new Date());
   const [f, setF] = useState(emptyFilters);
   const [win, setWin] = useState<Win>("h24");
+  const [withLate, setWithLate] = useState(false);
   const [limit, setLimit] = useState(10);
   const [copied, setCopied] = useState(false);
   const [check, setCheck] = useState<MetaCheck | null>(null);
@@ -241,18 +262,22 @@ export default function ReelTracker() {
     <div className="space-y-4 text-brand-dark">
       <div className={`${box} space-y-2 text-xs font-semibold`}>
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <p role="status">
-            {store.lastSync ? <><span className={store.lastSync.ok ? "text-emerald-700" : "text-red-700"}>{store.lastSync.ok ? "✓ 最近一次更新成功" : "⚠ 最近一次更新有問題"}</span>　{tw(store.lastSync.at)}｜{store.lastSync.message}</> : "尚未同步過"}
-          </p>
+          <div role="status">
+            <p className="font-black">自動同步：{ready ? "每天 12:00（由店內電腦排程執行，電腦需開機）" : "尚未設定權杖"}</p>
+            {(["FB", "IG"] as const).map((p) => {
+              const s = store.lastSync?.platforms?.[p];
+              const waiting = Date.parse(s?.retryAfter ?? "") > now.getTime();
+              return (
+                <p key={p} className={!s ? "text-brand-muted" : s.ok ? "text-emerald-700" : "text-red-700"}>
+                  {p}：{!s ? "尚未同步" : s.ok ? "✓ 正常" : waiting ? `⚠ Meta 限流，${tw(s.retryAfter!)} 後重試` : `⚠ ${(s.message || "同步失敗").split("｜")[0]}`}
+                  {(s?.okAt ?? (s?.ok ? store.lastSync?.at : "")) && `｜最後成功 ${tw((s?.okAt ?? store.lastSync?.at)!)}`}
+                </p>
+              );
+            })}
+          </div>
           <div className="flex gap-2">
             <button className={btn} disabled={busy || !ready} onClick={sync}>{busy ? "同步中…" : "立即同步／重試"}</button>
             <button className={btn} disabled={checking} onClick={runCheck}>{checking ? "檢查中…" : "測試連線"}</button>
-            <button className={btn} onClick={() => {
-              const url = URL.createObjectURL(new Blob([JSON.stringify(store, null, 2)], { type: "application/json" }));
-              const a = document.createElement("a");
-              a.href = url; a.download = `短影音快照備份_${taipeiDay(new Date().toISOString())}.json`; a.click();
-              setTimeout(() => URL.revokeObjectURL(url), 1000);
-            }}>下載備份</button>
           </div>
         </div>
         {!ready && <p role="alert" className="text-amber-700">尚未設定 Meta 權杖，目前無法自動抓資料。請在 Vercel 設定後重新部署。</p>}
@@ -279,7 +304,7 @@ export default function ReelTracker() {
               <p role="alert" className="text-amber-700">⚠ 資料存取授權將在 {tw(check.token.dataAccessExpiresAt)} 到期，需重新授權。</p>
             )}
             {!!check.token.missingScopes.length && <p className="text-amber-700">權杖缺少權限：{check.token.missingScopes.join("、")}</p>}
-            <details open className="text-[11px] text-brand-muted break-all">
+            <details className="text-[11px] text-brand-muted break-all">
               <summary className="cursor-pointer">Meta 實際提供的指標</summary>
               <p>FB：{check.fb.metrics?.join("、") || "未取得"}{check.fb.unsupported?.length ? `｜不支援：${check.fb.unsupported.join("、")}` : ""}</p>
               <p>IG：{check.ig.metrics?.join("、") || "未取得"}{check.ig.unsupported?.length ? `｜不支援：${check.ig.unsupported.join("、")}` : ""}</p>
@@ -289,10 +314,22 @@ export default function ReelTracker() {
         )}
         {!!due.length && <p role="alert" className="text-blue-800">⏰ 有 {due.length} 個快照到期：{due.slice(0, 5).join("、")}</p>}
         {error && <p role="alert" className="text-red-700">{error}</p>}
-        <p className="text-[11px] text-brand-muted">每天抓一次：滿 24 小時／72 小時／7 天後第一次抓到的數字就是該時點快照，並標示實際是發布後第幾小時；超過 36 小時沒抓到就不補。時間為台北時間。</p>
+        <details className="text-[11px] text-brand-muted">
+          <summary className="cursor-pointer">規則、紀錄與備份</summary>
+          <p>{store.lastSync ? `最近一次：${tw(store.lastSync.at)}｜${store.lastSync.message}` : "尚未同步過"}</p>
+          <p>快照品質：目標時間後 2 小時內＝標準；2～6 小時＝延遲；超過 6 小時＝僅供參考；超過 36 小時沒抓到＝缺失，不回填。免費做法每天 12:00 抓一次，多數快照會是延遲或僅供參考。時間為台北時間。</p>
+          <button className={btn} onClick={() => {
+            const url = URL.createObjectURL(new Blob([JSON.stringify(store, null, 2)], { type: "application/json" }));
+            const a = document.createElement("a");
+            a.href = url; a.download = `短影音快照備份_${taipeiDay(new Date().toISOString())}.json`; a.click();
+            setTimeout(() => URL.revokeObjectURL(url), 1000);
+          }}>下載備份</button>
+        </details>
       </div>
 
-      <div className={`${box} grid grid-cols-2 sm:grid-cols-5 gap-2 font-semibold`}>
+      <details className={`${box} text-xs font-semibold`}>
+        <summary className="cursor-pointer">篩選條件</summary>
+        <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 mt-2">
         {select("platform", "平台", [["FB", "Facebook"], ["IG", "Instagram"]])}
         {(["from", "to"] as const).map((k) => (
           <label key={k} className="text-[11px]">{k === "from" ? "發布日起" : "發布日迄"}<input className={input} type="date" value={f[k]} onChange={(e) => setF({ ...f, [k]: e.target.value })} /></label>
@@ -305,11 +342,13 @@ export default function ReelTracker() {
         {select("traffic", "流量", [["organic", "自然"], ["paid", "付費"], ["unknown", "未標示"]])}
         <button className={`${btn} self-end`} onClick={() => setF(emptyFilters)}>清除篩選</button>
       </div>
+      </details>
       {(["plot", "opening"] as const).map((k) => <datalist key={k} id={`dl-${k}`}>{uniq((r) => r.tags[k]).map((v) => <option key={v} value={v} />)}</datalist>)}
 
       <div className={`${box} space-y-3 text-xs font-semibold`}>
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="font-black text-sm">播放量排名與比較</h3>
+          <label className="flex items-center gap-1"><input type="checkbox" checked={withLate} onChange={(e) => setWithLate(e.target.checked)} />含延遲／僅供參考</label>
           <div className="flex gap-1">{WINS.map((w) => <button key={w} aria-pressed={win === w} className={`${btn} ${win === w ? "!bg-brand-dark text-white" : ""}`} onClick={() => setWin(w)}>{WIN_LABEL[w]}</button>)}</div>
         </div>
         {CATEGORIES.filter((c) => (f.category ? c === f.category : c !== "未分類" || list.some((r) => catOf(r) === c))).map((c) => (
@@ -317,17 +356,18 @@ export default function ReelTracker() {
             <h4 className="font-black">{c}</h4>
             <div className="grid sm:grid-cols-2 gap-4">
               {(["FB", "IG"] as Platform[]).filter((p) => !f.platform || f.platform === p).map((p) => {
-                const group = list.filter((r) => r.platform === p && catOf(r) === c);
-                const rank = ranking(group, p, win);
+                const group = list.filter((r) => r.platform === p && catOf(r) === c && !r.ignored);
+                const rank = ranking(group, p, win, !withLate);
+                const hidden = ranking(group, p, win).length - rank.length;
                 const got = coverage(rank.map((x) => qualified(x.reel, win)!));
                 return (
                   <div key={p} className="min-w-0">
-                    <p className="font-black">{p}（有快照 {rank.length} 支，缺資料 {group.length - rank.length} 支）</p>
+                    <p className="font-black">{p}（列入 {rank.length} 支{hidden ? `，另有 ${hidden} 支延遲／僅供參考` : ""}，缺資料 {group.length - rank.length - hidden} 支）</p>
                     {rank.length < MIN_SAMPLE && <p className="text-[11px] text-amber-700">樣本不足（少於 {MIN_SAMPLE} 支），不下結論。</p>}
                     {!!rank.length && <p className={`text-[11px] ${got.every((i) => i.have === rank.length) ? "text-emerald-700" : "text-amber-700"}`}>有資料：{got.map((i) => `${i.label} ${i.have}/${rank.length}`).join("、")}</p>}
                     {rank.slice(0, 10).map((x, i) => (
                       <div key={x.reel.id} className="mt-1">
-                        <p className="flex justify-between gap-2 text-[11px]"><span className="truncate">{i + 1}. {x.reel.title || x.reel.videoId}</span><span className="shrink-0">{nf(x.views)}<span className="text-brand-muted">（{actualHours(x.reel, win)} 小時）</span></span></p>
+                        <p className="flex justify-between gap-2 text-[11px]"><span className="truncate">{i + 1}. {x.reel.title || x.reel.videoId}</span><span className="shrink-0">{nf(x.views)}<span className={x.quality === "standard" ? "text-brand-muted" : "text-amber-700"}>（{x.quality === "standard" ? "" : `${QUALITY_LABEL[x.quality]}・`}{actualHours(x.reel, win)} 小時）</span></span></p>
                         <div className="h-2 rounded-full bg-gray-100"><div className="h-2 rounded-full bg-brand-orange" style={{ width: `${(x.views / (rank[0].views || 1)) * 100}%` }} /></div>
                       </div>
                     ))}
@@ -337,16 +377,16 @@ export default function ReelTracker() {
             </div>
           </section>
         ))}
-        <p className="text-[11px] text-brand-muted">括號內是快照實際的發布後時數，各支不同，差距大時比較僅供參考。指標定義不同，FB 與 IG 不可互比：FB 播放不含重播；IG 為瀏覽次數。FB 觸及＝不重複觀看者（Meta 於 2026/6 停用舊的觸及指標）。IG 前3秒留存＝100−略過率（Meta 估計值）。FB 完播率＝留存曲線最後一點（Meta 估計）；IG 完播率與單支新增追蹤 Meta 不提供，可手動填。</p>
+        <p className="text-[11px] text-brand-muted">括號內是快照實際的發布後時數，各支不同，差距大時比較僅供參考。指標定義不同，FB 與 IG 不可互比：FB 播放不含重播；IG 為瀏覽次數。FB 觸及：Meta 於 2026/6 停用舊指標，短影音 API 目前不提供，留空。FB 留言／分享：Meta 只列出不是 0 的項目，沒列出的視為 0。IG 前3秒留存＝100−略過率（Meta 估計值）。FB 完播率＝留存曲線最後一點（Meta 估計）；IG 完播率與單支新增追蹤 Meta 不提供，可手動填。</p>
       </div>
 
-      <div className={`${box} text-xs font-semibold`}>
-        <div className="flex items-center justify-between gap-2">
-          <h3 className="font-black text-sm">每週摘要</h3>
+      <details className={`${box} text-xs font-semibold`}>
+        <summary className="cursor-pointer">短影音週摘要（詳細數字）</summary>
+        <div className="flex items-center justify-end gap-2">
           <button className={btn} onClick={() => navigator.clipboard?.writeText(summary).then(() => setCopied(true))}>{copied ? "已複製" : "複製"}</button>
         </div>
         <pre className="mt-2 whitespace-pre-wrap font-sans">{summary}</pre>
-      </div>
+      </details>
 
       {list.slice(0, limit).map((r) => <ReelCard key={r.id} r={r} now={now} act={act} />)}
       {!list.length && <p className={`${box} text-xs font-semibold text-center`}>{all.length ? "沒有符合篩選的影片。" : "還沒有影片。設定好 Meta 權杖後按「立即同步」。"}</p>}

@@ -9,20 +9,17 @@ import PostHelper from "@/components/PostHelper";
 import { BestTime, EpisodePanel, PlatformCompare, SocialImport, SyncStatus, TopPosts, useSocialStore } from "@/components/PostReach";
 import EpisodeRecords from "@/components/EpisodeRecords";
 import ReelTracker from "@/components/ReelTracker";
+import { Experiments, IssueList, SeriesPanel, UnifiedList, type SetCategory } from "@/components/Unified";
+import { emptyReelStore, type ReelStore } from "@/lib/reels";
+import { qualityIssues, smartText, smartWeekly, unify } from "@/lib/unified";
 import {
   TZ,
   buildHealth,
-  buildInsights,
-  buildWeeklyReport,
   coverage,
   followersByPlatform,
     reviewReels,
   fmtRange,
-  groupStat,
-  isMature,
   pctChange,
-  primaryRatio,
-  rate,
   resolvePeriod,
   taipeiDate,
   type ApiStatus,
@@ -68,7 +65,7 @@ const eventLabels: { [key: string]: string } = {
   user_engagement: "使用者互動",
 };
 
-const TABS = ["經營總覽", "FB／IG 短影音", "鳥事四起", "數據檢查與改善", "24H／72H／7天"] as const;
+const TABS = ["經營總覽", "FB／IG 成效", "影片系列分析", "數據檢查與改善", "24H／72H／7天"] as const;
 
 const STATUS_TEXT: Record<ApiStatus, string> = {
   ok: "正常",
@@ -358,8 +355,6 @@ function AnalyticsPanel() {
   const [range, setRange] = useState<RangeKey>("7d");
   const today = taipeiDate();
   const [custom, setCustom] = useState({ start: "", end: "" });
-  const [report, setReport] = useState("");
-  const [reportBusy, setReportBusy] = useState(false);
   const [copied, setCopied] = useState(false);
 
   const query = (r: RangeKey, c: { start: string; end: string }, refresh = false) =>
@@ -418,6 +413,23 @@ function AnalyticsPanel() {
     load("/api/admin/analytics/cutepoint?range=7d");
   }, [load]);
 
+  // 短影音 API 資料：切換分頁時重新讀取（在 24H 分頁同步後，其他分頁看得到最新值）
+  const [reelStore, setReelStore] = useState<ReelStore>(emptyReelStore);
+  const [reelError, setReelError] = useState("");
+  const [reelNow, setReelNow] = useState(() => new Date());
+  useEffect(() => {
+    if (tab === 4) return;
+    fetch("/api/admin/reels", { headers: { "x-admin-key": getAdminKey() }, cache: "no-store" })
+      .then(async (r) => {
+        const j = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`);
+        setReelStore(j.store);
+        setReelNow(new Date());
+        setReelError("");
+      })
+      .catch((e) => setReelError(`短影音 API 資料讀取失敗：${e.message}`));
+  }, [tab]);
+
   const data = resp?.data ?? null;
   const apiStatus: ApiStatus = fetchError && !data ? "error" : resp?.status ?? "error";
   const period = data?.period ?? resp?.period ?? resolvePeriod(range, custom);
@@ -426,38 +438,35 @@ function AnalyticsPanel() {
 
   const health = buildHealth(data, { apiStatus, lastSuccessAt: resp?.lastSuccessAt, csvLastImport: social.lastImportDate });
   const periodPosts = social.posts.filter((p) => p.at.slice(0, 10) >= period.start && p.at.slice(0, 10) <= period.end);
-  // 建議用的格式比較：取貼文較多的那個平台（FB 與 IG 指標定義不同，不混算）
-  const pf = social.posts.filter((p) => p.platform === "FB").length >= social.posts.filter((p) => p.platform === "IG").length ? "FB" : "IG";
-  const matureOfPf = social.posts.filter((p) => p.platform === pf && isMature(p));
-  const reel = groupStat(matureOfPf.filter((p) => p.format === "Reel"));
-  const image = groupStat(matureOfPf.filter((p) => p.format === "圖片" || p.format === "多圖"));
-  const insights = data ? buildInsights({ a: data, reel, image }) : null;
+
+  const reelList = Object.values(reelStore.reels);
+  const { rows, duplicates } = unify(reelList, social.posts);
+  const issues = qualityIssues(reelStore, rows, duplicates, social.store, reelNow);
+  const setCategory: SetCategory = async (row, category) => {
+    if (row.post) social.setCategory(row.post.key, category);
+    if (!row.reel) return;
+    const res = await fetch("/api/admin/reels", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-admin-key": getAdminKey() },
+      body: JSON.stringify({ action: "tags", id: row.reel.id, tags: { ...row.reel.tags, category } }),
+    });
+    const j = await res.json().catch(() => ({}));
+    if (res.ok) setReelStore(j.store);
+    else setReelError(j.error || "分類儲存失敗");
+  };
+  const weekly = smartWeekly({
+    reels: reelList,
+    issues: [...health, ...issues],
+    site: data && !noData ? { sessions: data.totals.sessions, calcUsers: data.totals.calc.users, lineSessions: data.totals.line.sessions, inquiries: data.backendInquiries } : null,
+    now: reelNow,
+  });
+
+  const issuesCount = health.filter((h) => h.level !== "info").length + issues.filter((i) => i.level !== "info").length;
 
   const followers = followersByPlatform(social.store);
   const net = (x: "FB" | "IG") => (followers[x].net === null ? "未提供" : `${followers[x].net! > 0 ? "+" : ""}${followers[x].net}`);
   const review = reviewReels(social.posts, Object.values(social.store.episodes), today);
 
-  const makeReport = async () => {
-    setReportBusy(true);
-    setReport("");
-    try {
-      const res = await fetch("/api/admin/analytics/cutepoint?range=weekly", { headers: { "x-admin-key": getAdminKey() } });
-      const json = (await res.json()) as ApiResponse;
-      if (!res.ok || !json.data) throw new Error(json.error || "GA4 無法取得上週資料");
-      const a = json.data;
-      const wk = social.posts
-        .filter((p) => p.at.slice(0, 10) >= a.period.start && p.at.slice(0, 10) <= a.period.end)
-        .sort((x, y) => (primaryRatio(y) ?? -1) - (primaryRatio(x) ?? -1));
-      const h = buildHealth(a, { apiStatus: json.status, lastSuccessAt: json.lastSuccessAt, csvLastImport: social.lastImportDate });
-      setReport(buildWeeklyReport({ a, reel, image, health: h, topPosts: wk }));
-    } catch (e) {
-      setReport(`週報產生失敗：${e instanceof Error ? e.message : "未知錯誤"}`);
-    } finally {
-      setReportBusy(false);
-    }
-  };
-
-  const issuesCount = health.filter((h) => h.level !== "info").length;
   const updatedAt = data ? new Date(data.fetchedAt).toLocaleString("zh-TW", { hour12: false, timeZone: TZ }) : null;
 
   return (
@@ -551,6 +560,7 @@ function AnalyticsPanel() {
               </button>
             )}
           </p>
+          {reelError && <p role="alert" className="text-xs font-bold text-rose-700">{reelError}</p>}
           {fetchError && (
             <p role="alert" className="text-xs font-bold text-rose-700">
               {fetchError}
@@ -559,6 +569,10 @@ function AnalyticsPanel() {
         </div>
 
         <div role="tabpanel" hidden={tab !== 0} className="space-y-6">
+        <div className="bg-white rounded-3xl border border-brand-orange/40 shadow-sm p-5 sm:p-6 text-xs font-semibold text-brand-dark">
+          <h3 className="text-sm font-black">本週最重要的改善行動</h3>
+          <ol className="list-decimal pl-5 mt-2 space-y-1">{weekly.actions.map((x) => <li key={x}>{x}</li>)}</ol>
+        </div>
         {/* ===== 1. 本週經營摘要 ===== */}
         <Section n="overview" title="經營總覽" sub={`${period.label}，與上一期同長度比較`}>
           {resp?.stale && (
@@ -619,7 +633,7 @@ function AnalyticsPanel() {
               </div>
 
               <details className="bg-white rounded-3xl border border-brand-border shadow-sm p-5 sm:p-6">
-                <summary className="text-sm font-extrabold text-brand-dark cursor-pointer">更多指標、轉換漏斗與流量來源</summary>
+                <summary className="text-sm font-extrabold text-brand-dark cursor-pointer">展開詳細數據：商業轉換與流量來源</summary>
                 <div className="mt-4 space-y-5">
                   <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
                     <StatCard label="今日使用者" value={data.todayUsers.toLocaleString()} accent="text-brand-dark" icon="👤" hint="今天（暫定）" />
@@ -635,24 +649,24 @@ function AnalyticsPanel() {
                   </div>
 
                   <div>
-                    <h3 className="text-xs font-black text-brand-dark mb-2">轉換漏斗（工作階段）</h3>
-                    <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 text-center">
+                    <h3 className="text-xs font-black text-brand-dark mb-2">商業轉換（各項分開統計，單位：工作階段）</h3>
+                    <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 text-center">
                       {[
                         ["進站", data.funnel.sessions],
                         ["看過商品／作品", data.funnel.productSessions],
                         ["進入試算頁", data.funnel.calcPageSessions],
                         ["有效試算", data.funnel.calcSessions],
-                        ["點 LINE 或詢價", data.funnel.ctaSessions],
-                      ].map(([label, n], i) => (
+                        ["LINE 點擊", data.funnel.lineSessions],
+                        ["GA4 詢價事件", data.funnel.inquirySessions],
+                      ].map(([label, n]) => (
                         <div key={label as string} className="rounded-2xl bg-gray-50 border border-gray-200 p-3">
                           <div className="text-[10px] font-bold text-brand-muted">{label}</div>
                           <div className="text-lg font-black text-brand-dark">{noData ? "—" : (n as number).toLocaleString()}</div>
-                          <div className="text-[10px] font-semibold text-brand-muted">{i === 0 ? "" : formatPct(rate(n as number, data.funnel.sessions))}</div>
                         </div>
                       ))}
                     </div>
                     <p className="text-[10px] font-semibold text-brand-muted mt-2 leading-relaxed">
-                      各步驟都是同一統計期間的「工作階段數」，百分比＝該步驟 ÷ 進站，彼此不一定是同一批人依序走完。點 LINE 不等於實際詢問；實際詢問與成交請看 CRM。
+                      各項是同一期間分別統計的工作階段數，不是同一批訪客依序完成的漏斗。正式詢價以後端詢價單為準。點 LINE 不等於實際詢問；實際詢問與成交請看 CRM。
                     </p>
                   </div>
 
@@ -711,13 +725,17 @@ function AnalyticsPanel() {
         </div>
 
         <div role="tabpanel" hidden={tab !== 1} className="space-y-6">
-        <Section n="shorts" title="FB／IG 短影音成效" sub="貼文數據來自 CSV；導流來自 GA4。FB 與 IG 指標定義不同，分開看">
-          <SocialImport api={social} />
-          <PlatformCompare a={data} api={social} period={period} />
-          <TopPosts a={data} api={social} period={period} />
+        <Section n="shorts" title="FB／IG 成效" sub="API 自動同步為主、CSV 為歷史與備援；同一支影片只算一次">
+          <UnifiedList rows={rows} period={period} setCategory={setCategory} now={reelNow} />
           <details className="bg-white rounded-3xl border border-brand-border shadow-sm">
-            <summary className="px-5 py-3 text-xs font-extrabold text-brand-dark cursor-pointer">最佳發文時間</summary>
-            <div className="p-2 sm:p-3">
+            <summary className="px-5 py-3 text-xs font-extrabold text-brand-dark cursor-pointer">CSV 匯入（歷史資料／備援）</summary>
+            <div className="p-2 sm:p-3"><SocialImport api={social} /></div>
+          </details>
+          <details className="bg-white rounded-3xl border border-brand-border shadow-sm">
+            <summary className="px-5 py-3 text-xs font-extrabold text-brand-dark cursor-pointer">展開詳細數據（平台比較、CSV 排行、發文時間）</summary>
+            <div className="p-2 sm:p-3 space-y-3">
+              <PlatformCompare a={data} api={social} period={period} />
+              <TopPosts a={data} api={social} period={period} />
               <BestTime api={social} />
             </div>
           </details>
@@ -725,7 +743,8 @@ function AnalyticsPanel() {
         </div>
 
         <div role="tabpanel" hidden={tab !== 2} className="space-y-6">
-        <Section n="bird" title="鳥事四起專區" sub="發文、集數紀錄、A/B 比較">
+        <Section n="bird" title="影片系列分析" sub="鳥事四起／鳥有歪理／3D商品影片，依系列與集數整理">
+          <SeriesPanel rows={rows} setCategory={setCategory} now={reelNow} />
           <PostHelper />
           <details className="bg-white rounded-3xl border border-brand-border shadow-sm">
             <summary className="px-5 py-3 text-xs font-extrabold text-brand-muted cursor-pointer">進階：手動產生 UTM 網址</summary>
@@ -733,81 +752,50 @@ function AnalyticsPanel() {
               <UtmBuilder />
             </div>
           </details>
-          <EpisodePanel a={data} api={social} />
-          <EpisodeRecords api={social} />
+          <details className="bg-white rounded-3xl border border-brand-border shadow-sm">
+            <summary className="px-5 py-3 text-xs font-extrabold text-brand-dark cursor-pointer">鳥事四起集數導流與集數紀錄</summary>
+            <div className="p-2 sm:p-3 space-y-3">
+              <EpisodePanel a={data} api={social} />
+              <EpisodeRecords api={social} />
+            </div>
+          </details>
         </Section>
         </div>
 
         <div role="tabpanel" hidden={tab !== 4}>
-          {tab === 4 && <ReelTracker />}
+          {tab === 4 && (
+            <div className="space-y-4">
+              <ReelTracker />
+              <Experiments store={reelStore} social={social} />
+            </div>
+          )}
         </div>
 
         <div role="tabpanel" hidden={tab !== 3} className="space-y-6">
-        {/* ===== 5. 本週改善建議 ===== */}
-        <Section n="advice" title="本週改善建議（PDCA）" sub="規則自動產生，樣本不足不下絕對判斷">
+        <Section n="issues" title="數據檢查" sub="異常資料不列入排行">
+          <IssueList issues={issues} />
+          <div className="bg-white rounded-3xl border border-brand-border shadow-sm p-5 sm:p-6">
+            <h3 className="text-xs font-black text-brand-dark mb-2">網站與追蹤（GA4／詢價／UTM）</h3>
+            <HealthList issues={health} />
+          </div>
+        </Section>
+
+        <Section n="advice" title="每週改善建議" sub="規則自動產生；資料不足會直接說明">
           <div className="bg-white rounded-3xl border border-brand-border shadow-sm p-5 sm:p-6 text-xs font-semibold text-brand-dark space-y-3">
-            {([
-              ["本週表現較佳（Check）", review.best],
-              ["需要改善（Check）", review.weak],
-              ["可能流失觀眾的原因（Check）", review.dropoff],
-              ["值得延續的角色與類型（Act）", review.keep],
-              ["下一集建議測試（Plan）", [review.nextTest]],
-            ] as const).map(([title, list]) => (
-              <div key={title}>
-                <p className="font-black">{title}</p>
-                <ul className="list-disc pl-5">{list.map((x) => <li key={x}>{x}</li>)}</ul>
+            {weekly.sections.map((x) => (
+              <div key={x.title}>
+                <p className="font-black">{x.title}</p>
+                <ul className="list-disc pl-5">{x.lines.map((l) => <li key={l}>{l}</li>)}</ul>
               </div>
             ))}
+            <button
+              type="button"
+              className="px-4 py-2 rounded-xl font-bold bg-white hover:bg-gray-50 border border-gray-300"
+              onClick={() => navigator.clipboard?.writeText(smartText(weekly, today)).then(() => { setCopied(true); setTimeout(() => setCopied(false), 2500); })}
+            >
+              {copied ? "✓ 已複製" : "複製本週建議"}
+            </button>
           </div>
-          {insights ? (
-            <div className="bg-white rounded-3xl border border-brand-border shadow-sm p-5 sm:p-6 space-y-3">
-              <h3 className="text-xs font-black text-brand-dark">三項最重要的改善行動（Do）</h3>
-              <ol className="list-decimal pl-5 space-y-1.5 text-sm font-semibold text-brand-dark">
-                {insights.actions.map((x) => (
-                  <li key={x}>{x}</li>
-                ))}
-              </ol>
-              <details>
-                <summary className="text-[11px] font-bold text-brand-muted cursor-pointer">本週做得好／需要改善</summary>
-                <div className="mt-2 grid sm:grid-cols-2 gap-4 text-xs font-semibold text-brand-dark">
-                  <div>
-                    <p className="font-black text-emerald-700 mb-1">做得好</p>
-                    {insights.good.length ? <ul className="list-disc pl-5 space-y-1">{insights.good.map((x) => <li key={x}>{x}</li>)}</ul> : <p className="text-gray-400">暫無</p>}
-                  </div>
-                  <div>
-                    <p className="font-black text-rose-700 mb-1">需要改善</p>
-                    {insights.improve.length ? <ul className="list-disc pl-5 space-y-1">{insights.improve.map((x) => <li key={x}>{x}</li>)}</ul> : <p className="text-gray-400">暫無</p>}
-                  </div>
-                </div>
-              </details>
-              <div className="pt-1">
-                <button onClick={makeReport} disabled={reportBusy} className="px-4 py-2 rounded-xl text-xs font-bold bg-white hover:bg-gray-50 border border-gray-300 text-gray-700 shadow-sm disabled:opacity-50">
-                  {reportBusy ? "產生中…" : "產生上週週報（最近 7 個完整日）"}
-                </button>
-              </div>
-              {report && (
-                <div className="space-y-2">
-                  <textarea readOnly value={report} rows={14} className="w-full text-[11px] font-mono border border-gray-200 rounded-xl p-3 bg-gray-50" />
-                  <button
-                    onClick={async () => {
-                      try {
-                        await navigator.clipboard.writeText(report);
-                        setCopied(true);
-                        setTimeout(() => setCopied(false), 2500);
-                      } catch {
-                        /* 剪貼簿不可用時可手動全選複製 */
-                      }
-                    }}
-                    className="px-3 py-1.5 rounded-full text-[11px] font-bold bg-brand-orange text-white shadow-sm"
-                  >
-                    {copied ? "✓ 已複製" : "複製週報"}
-                  </button>
-                </div>
-              )}
-            </div>
-          ) : (
-            <p className="text-xs text-gray-400 font-semibold bg-white rounded-3xl border border-brand-border p-6 text-center">GA4 資料取得後才會產生建議</p>
-          )}
         </Section>
 
         {/* ===== 進階與原始數據（預設收合）===== */}
@@ -873,7 +861,6 @@ function AnalyticsPanel() {
             <button type="button" onClick={social.download} className="px-4 py-2 rounded-xl text-xs font-bold border border-gray-300 bg-white">
               下載社群資料備份
             </button>
-            <HealthList issues={health} />
             {resp?.error && (
               <p className="text-[11px] font-mono text-rose-700 break-all">GA4 錯誤訊息：{resp.error}</p>
             )}

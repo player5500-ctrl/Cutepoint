@@ -375,9 +375,10 @@ export interface UtmActivity {
 
 export const UTM_ACTIVITIES: UtmActivity[] = [
   { key: "bird_drama", label: "鳥事四起", suffix: "reel", needsCode: true, codeHint: "集數，例如 EP05" },
-  { key: "pet_figure", label: "寵物公仔", suffix: "post", needsCode: true, codeHint: "貼文代號，例如 cat01" },
+  { key: "bird_logic", label: "鳥有歪理", suffix: "reel", needsCode: true, codeHint: "集數，例如 EP01 或 B01" },
+  { key: "pet_figure", label: "3D公仔", suffix: "post", needsCode: true, codeHint: "貼文代號，例如 cat01" },
   { key: "showcase", label: "作品展示", suffix: "post", needsCode: true, codeHint: "貼文代號，例如 work12" },
-  { key: "profile", label: "個人檔案", suffix: "", needsCode: false, codeHint: "不需填寫" },
+  { key: "bio", label: "個人檔案連結", suffix: "", needsCode: false, codeHint: "不需填寫" },
   { key: "promo", label: "行銷活動", suffix: "post", needsCode: true, codeHint: "活動代號，例如 xmas" },
   { key: "general", label: "一般貼文（未分類）", suffix: "post", needsCode: true, codeHint: "貼文代號，例如 20261216" },
 ];
@@ -450,6 +451,11 @@ const OWN_URL_RE = new RegExp(`https?://(?:www\\.)?${PROD_HOST.replace(/\./g, "\
 
 export function detectActivity(text: string): { activity: string; episode: string | null; recognized: boolean } {
   const episode = extractEpisode(text);
+  // 先判斷鳥有歪理（含舊名）：它的集數也可能寫成 B01
+  if (/鳥有歪理|鳥生涼言/.test(text)) {
+    const b = /(?<![A-Za-z])B0*(\d{1,3})(?!\d)/.exec(text);
+    return { activity: "bird_logic", episode: episode ?? (b ? `B${b[1].padStart(2, "0")}` : null), recognized: true };
+  }
   if (episode || /鳥事四起|鸚鵡日常|鳥家族/.test(text)) return { activity: "bird_drama", episode, recognized: true };
   if (/公仔|寵物|毛孩|客製/.test(text)) return { activity: "pet_figure", episode: null, recognized: true };
   if (/作品|展示|完成品/.test(text)) return { activity: "showcase", episode: null, recognized: true };
@@ -521,7 +527,7 @@ export function composePost(opts: {
 
   // 代號：有集數用集數；沒有就用日期（不要求使用者填寫）
   const day = (opts.today ?? taipeiDate()).replace(/-/g, "");
-  const code = activity === "bird_drama" && episode ? episode : day;
+  const code = (activity === "bird_drama" || activity === "bird_logic") && episode ? episode : day;
   const variant = opts.variant ?? extractVariant(raw) ?? undefined;
   const make = (platform: "facebook" | "instagram", kind?: "reel" | "post" | "story") =>
     buildUtmUrl({ base: landing ?? undefined, platform, activity, code, kind, variant });
@@ -530,7 +536,7 @@ export function composePost(opts: {
   const kind = isReel ? "reel" : "post";
   const fb = make("facebook", kind);
   const story = make("instagram", "story");
-  const bio = buildUtmUrl({ platform: "instagram", activity: "profile" });
+  const bio = buildUtmUrl({ platform: "instagram", activity: "bio" });
   if (fb.error || story.error || bio.error) return { ...empty, error: fb.error ?? story.error ?? bio.error };
 
   const notes: string[] = [];
@@ -815,6 +821,7 @@ export function buildEpisodes(sessionsRep: Ga4Report, eventsRep: Ga4Report): Epi
   };
   for (const r of sessionsRep.rows ?? []) {
     const source = dim(r, 0);
+    if (/bird.?logic/i.test(dim(r, 2))) continue;
     // 活動是《鳥事四起》但認不出集數 → 歸入「未辨識集數」，不丟棄也不算 0
     const ep = extractEpisode(dim(r, 3)) ?? (isBirdCampaign(dim(r, 2)) ? UNKNOWN_EPISODE : null);
     if (!ep) continue;
@@ -824,6 +831,7 @@ export function buildEpisodes(sessionsRep: Ga4Report, eventsRep: Ga4Report): Epi
   for (const r of eventsRep.rows ?? []) {
     const source = dim(r, 0);
     if (!isFacebookSource(source) && !isInstagramSource(source)) continue;
+    if (/bird.?logic/i.test(dim(r, 1))) continue;
     const ep = extractEpisode(dim(r, 2)) ?? (isBirdCampaign(dim(r, 1)) ? UNKNOWN_EPISODE : null);
     if (!ep) continue;
     const name = dim(r, 3);
@@ -886,7 +894,7 @@ export function buildHealth(a: CutepointAnalytics | null, ctx: HealthContext): H
       out.push({ id: "range", level: "error", title: "日期範圍錯誤", detail: `預期 ${a.period.days} 天，GA4 回傳 ${a.trendGaDays} 天。` });
     }
     if (a.trendGaDays < a.period.days) {
-      out.push({ id: "ga_days_missing", level: "warn", title: `有 ${a.period.days - a.trendGaDays} 天沒有收到 GA4 資料`, detail: "可能尚在處理、追蹤中斷或當天真的沒有訪客；本期合計可能偏低，不要直接判定為下跌。" });
+      out.push({ id: "ga_days_missing", level: "warn", title: `有 ${a.period.days - a.trendGaDays} 天沒有收到 GA4 資料`, detail: `沒有資料的日期：${(a.trend ?? []).filter((t) => t.users === null).map((t) => `${Number(t.date.slice(4, 6))}/${Number(t.date.slice(6))}`).join("、") || "未取得"}。可能原因：GA4 尚在處理（最近 1～2 天）、當天沒有訪客、或追蹤中斷；無法只靠這點判定故障。影響：本期合計可能偏低。建議：兩天後重看，仍沒有再用 GA4 即時報表確認追蹤。` });
     }
     if (a.totals.calc.events === 0 && a.funnel.calcPageSessions > 0) {
       out.push({ id: "calc_missing", level: "warn", title: "沒有收到有效試算資料", detail: `有 ${a.funnel.calcPageSessions} 個工作階段進入試算頁，但沒有 calculate_price 事件，請確認追蹤是否正常。` });
@@ -1009,6 +1017,7 @@ export interface SocialStore {
   overrides: Record<string, string>; // 人工指定集數 postKey → EPxx
   imports: { at: string; file: string; dataDate: string; added: number; merged: number; invalid: number }[];
   episodes: Record<string, EpisodeRecord>;
+  categories?: Record<string, string>; // 人工確認的分類 postKey → 分類（同步與匯入都不覆蓋）
 }
 
 export const emptyStore = (): SocialStore => ({ version: 2, posts: {}, snapshots: {}, overrides: {}, imports: [], episodes: {} });
@@ -1024,6 +1033,7 @@ export function normalizeStore(input: unknown): SocialStore {
     overrides: obj(s.overrides),
     imports: Array.isArray(s.imports) ? s.imports : [],
     episodes: obj(s.episodes),
+    categories: obj(s.categories),
   };
 }
 
@@ -1051,6 +1061,7 @@ export function mergeStores(server: SocialStore, client: SocialStore): SocialSto
     overrides: { ...server.overrides, ...client.overrides },
     imports: [...imports.values()].sort((a, b) => a.at.localeCompare(b.at)).slice(-100),
     episodes,
+    categories: { ...server.categories, ...client.categories },
   };
 }
 
@@ -1403,6 +1414,7 @@ export function mergeImport(
 export type MetricValues = Partial<Record<MetricName, number>>;
 
 export interface LatestPost extends Post, MetricValues {
+  category?: string; // 人工確認的分類
   date: string; // 最新快照日期
   episode: string | null;
   variant: Variant | null;
@@ -1428,6 +1440,7 @@ export function latestPosts(store: SocialStore): LatestPost[] {
       ...p,
       ...values,
       date: snaps[snaps.length - 1].date,
+      category: store.categories?.[k] || undefined,
       episode: store.overrides[k] || (rec?.episode ?? extractEpisode(p.title, p.url)),
       variant: (rec?.variant || extractVariant(p.title)) ?? null,
       snapshotCount: snaps.length,
@@ -1477,7 +1490,7 @@ export function reviewReels(all: LatestPost[], records: EpisodeRecord[], today: 
   const weak: string[] = [];
   const dropoff: string[] = [];
   for (const [pf, cat] of (["FB", "IG"] as Platform[]).flatMap((x) => CATEGORIES.map((c) => [x, c] as const))) {
-    const g = recent.filter((p) => p.platform === pf && categoryOf(p.title, p.episode) === cat && primaryRatio(p) !== null).sort((a, b) => primaryRatio(b)! - primaryRatio(a)!);
+    const g = recent.filter((p) => p.platform === pf && categoryOf(p.title, p.episode, p.category) === cat && primaryRatio(p) !== null).sort((a, b) => primaryRatio(b)! - primaryRatio(a)!);
     if (!g.length) continue;
     if (g.length < 3) {
       best.push(`${pf}・${cat}：近 14 天可比較的短影音只有 ${g.length} 支，樣本不足。`);
@@ -1536,12 +1549,14 @@ export function followersByPlatform(store: SocialStore): Record<Platform, { late
 }
 
 // ---------- 影片分類（由文案自動判斷，不需手動輸入） ----------
-export const CATEGORIES = ["鳥生涼言", "鳥事四起", "3D商品影片", "未分類"] as const;
+export const CATEGORIES = ["鳥事四起", "鳥有歪理", "3D商品影片", "未分類"] as const;
 export type Category = (typeof CATEGORIES)[number];
 export function categoryOf(title?: string, episode?: string | null, manual?: string): Category {
-  if (manual && (CATEGORIES as readonly string[]).includes(manual)) return manual as Category;
+  // 2026-12-28 更名：舊資料的「鳥生涼言」一律視為「鳥有歪理」（不改寫已存資料）
+  const m = manual === "鳥生涼言" ? "鳥有歪理" : manual;
+  if (m && (CATEGORIES as readonly string[]).includes(m)) return m as Category;
   const t = title ?? "";
-  if (/鳥生涼言/.test(t)) return "鳥生涼言";
+  if (/鳥有歪理|鳥生涼言/.test(t)) return "鳥有歪理";
   if (episode || extractEpisode(t) || /鳥事四起|鳥家族|鸚鵡日常|feathered ?chaos/i.test(t)) return "鳥事四起";
   if (/3D|公仔|列印|浮雕|客製/i.test(t)) return "3D商品影片";
   return "未分類";
@@ -1667,7 +1682,7 @@ export function buildInsights(input: InsightInput): Insights {
 
   // 初期內容策略（測試用，依實際數據調整）
   const defaults = [
-    "維持內容比例測試：鳥事四起 60%／公仔作品與客戶回饋 30%／試算與客製化導流 10%",
+    "初期內容配置（測試用）：鳥事四起 40%／鳥有歪理 20%／3D商品與作品案例 30%／試算及詢價導流 10%",
     "FB 測試 09:00、11:00、15:00，IG 測試 09:00、16:00、17:00，並加排 1～2 則 19:00～21:00",
     "每則貼文發布滿 7 天後再匯入 CSV，累積樣本後再判斷最佳時段",
   ];

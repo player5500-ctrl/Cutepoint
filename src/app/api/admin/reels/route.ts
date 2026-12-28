@@ -60,9 +60,16 @@ export async function POST(request: Request) {
           opening: text(t.opening),
           outroSec: outro !== null && Number.isFinite(outro) && outro >= 0 ? outro : null,
           traffic: t.traffic === "organic" || t.traffic === "paid" ? t.traffic : "unknown",
+          episode: text(t.episode).toUpperCase(),
+          character: text(t.character),
+          firstLaughSec: t.firstLaughSec === "" || t.firstLaughSec == null || !(Number(t.firstLaughSec) >= 0) ? null : Number(t.firstLaughSec),
+          productionTime: text(t.productionTime),
         };
         const len = Number(body.lengthSec);
         if (body.lengthSec !== "" && body.lengthSec !== undefined && len > 0) r.lengthSec = len;
+      } else if (body.action === "ignore") {
+        r.ignored = body.ignored === true;
+        if (r.ignored) r.errors = {};
       } else if (body.action === "manual") {
         const metrics = parseMetrics(body.metrics);
         if (metrics.views === null) throw new Error("請至少填播放量");

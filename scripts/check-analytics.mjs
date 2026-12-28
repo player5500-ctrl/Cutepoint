@@ -150,7 +150,7 @@ t("UTM：保留既有參數、取代舊 UTM、處理編碼與重複後綴", () =
   assert.ok(![...u.searchParams.keys()].some((k) => k === "UTM_campaign"));
 });
 t("UTM：共用 Bio 網址不帶單一集；缺代號／壞網址回錯誤；IG 貼文內文提示", () => {
-  const bio = buildUtmUrl({ platform: "instagram", activity: "profile" });
+  const bio = buildUtmUrl({ platform: "instagram", activity: "bio" });
   assert.ok(bio.url.includes("utm_content=bio") && bio.note.includes("不會歸因"));
   assert.ok(buildUtmUrl({ platform: "facebook", activity: "bird_drama", code: "  " }).error);
   assert.ok(buildUtmUrl({ platform: "facebook", activity: "bird_drama", code: "EP1", base: "javascript:alert(1)" }).error);
@@ -315,7 +315,7 @@ t("發文助手：EP05 短劇 → FB 文案附追蹤網址（與規格範例一�
   assert.ok(p.fbText.startsWith("《鳥事四起》EP05 小鳥又闖禍了！"));
   assert.ok(p.fbText.endsWith(p.fbUrl));
   assert.equal(p.storyUrl, "https://cutepoint.vercel.app/?utm_source=instagram&utm_medium=social&utm_campaign=bird_drama&utm_content=ep05_story");
-  assert.equal(p.bioUrl, "https://cutepoint.vercel.app/?utm_source=instagram&utm_medium=social&utm_campaign=profile&utm_content=bio");
+  assert.equal(p.bioUrl, "https://cutepoint.vercel.app/?utm_source=instagram&utm_medium=social&utm_campaign=bio&utm_content=bio");
   assert.ok(!p.igText.includes("http")); // IG 內文不放不可點的網址
   assert.ok(p.igText.includes("連結在個人檔案"));
   assert.deepEqual(p.notes, []);

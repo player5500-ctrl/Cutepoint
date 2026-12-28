@@ -119,6 +119,7 @@ export interface SocialApi {
   syncError: string;
   setOverride: (postKey: string, ep: string) => void;
   saveEpisode: (r: EpisodeRecord) => void;
+  setCategory: (postKey: string, category: string) => void;
   preview: (file: File, opts: ImportOptions) => Promise<Preview>;
   commitImport: (p: Preview) => Promise<boolean>;
   retry: () => void;
@@ -203,6 +204,10 @@ export function useSocialStore(): SocialApi {
       if (norm === (store.overrides[postKey] ?? "")) return;
       // 清除以空字串保存，合併時才蓋得掉伺服器舊值
       commit({ ...store, overrides: { ...store.overrides, [postKey]: norm } });
+    },
+    setCategory: (postKey, category) => {
+      // 空字串＝改回自動判斷（保留鍵值，合併時才蓋得掉舊值）
+      commit({ ...store, categories: { ...store.categories, [postKey]: category } });
     },
     saveEpisode: (r) => {
       commit({ ...store, episodes: { ...store.episodes, [recordKey(r)]: r } });
@@ -589,9 +594,9 @@ export function TopPosts({ a, api, period }: { a: CutepointAnalytics | null; api
 
   const inRange = api.posts.filter((p) => p.platform === platform && (allTime || inPeriod(p, period)));
   // 不同類型分開排名；未點選時顯示目前貼文最多的類型
-  const count = (c: Category) => inRange.filter((p) => categoryOf(p.title, p.episode) === c).length;
+  const count = (c: Category) => inRange.filter((p) => categoryOf(p.title, p.episode, p.category) === c).length;
   const current = category || [...CATEGORIES].sort((a, b) => count(b) - count(a))[0];
-  const base = inRange.filter((p) => categoryOf(p.title, p.episode) === current);
+  const base = inRange.filter((p) => categoryOf(p.title, p.episode, p.category) === current);
   const top = (metric === "traffic" || metric === "inquiry"
     ? []
     : base

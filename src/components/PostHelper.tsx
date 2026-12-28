@@ -74,7 +74,7 @@ export default function PostHelper() {
               活動：{pack.activityLabel}
               {!pack.recognized && "（未辨識）"}
             </span>
-            {pack.activity === "bird_drama" && (
+            {(pack.activity === "bird_drama" || pack.activity === "bird_logic") && (
               <span className={`rounded-full px-2.5 py-1 ${pack.episode ? "bg-emerald-50 text-emerald-800" : "bg-amber-50 text-amber-800"}`}>
                 集數：{pack.episode ?? "未辨識"}
               </span>
@@ -156,7 +156,7 @@ export default function PostHelper() {
               className="w-full border border-brand-border rounded-xl px-3 py-2 text-sm font-semibold text-brand-dark bg-white"
             >
               <option value="">自動辨識</option>
-              {UTM_ACTIVITIES.filter((a) => a.key !== "profile").map((a) => (
+              {UTM_ACTIVITIES.filter((a) => a.key !== "bio").map((a) => (
                 <option key={a.key} value={a.key}>
                   {a.label}
                 </option>

@@ -104,22 +104,24 @@ async function igList(ig: string, limit: number): Promise<VideoInfo[]> {
 
 const asListError = (platform: "FB" | "IG", e: unknown): ListError => ({ platform, kind: kindOf(e), message: scrub((e as Error).message) });
 
-export async function listReels(): Promise<{ videos: VideoInfo[]; errors: ListError[] }> {
+export async function listReels(skip: readonly ("FB" | "IG")[] = []): Promise<{ videos: VideoInfo[]; errors: ListError[] }> {
   const videos: VideoInfo[] = [];
   const errors: ListError[] = [];
   let page = "";
   try {
+    if (skip.includes("FB")) throw null;
     page = await pageId();
     videos.push(...(await fbList(page, 50)));
   } catch (e) {
-    errors.push(asListError("FB", e));
+    if (e) errors.push(asListError("FB", e));
   }
   try {
+    if (skip.includes("IG")) throw null;
     const ig = await igUserId(page || (await pageId()));
     if (!ig) throw new MetaError("notfound", "粉專沒有連結 Instagram 商業帳號，或權杖缺少權限");
     videos.push(...(await igList(ig, 50)));
   } catch (e) {
-    errors.push(asListError("IG", e));
+    if (e) errors.push(asListError("IG", e));
   }
   return { videos, errors };
 }
@@ -154,29 +156,14 @@ export function describe(v: Record<string, unknown>): string[] {
     .sort();
 }
 
-// FB 舊的觸及已停用；替代指標不在預設回應裡時另外查一次。查不到不影響其他指標。
+// FB 觸及：舊指標 post_impressions_unique 已停用；替代指標 post_total_media_view_unique 在 video_insights
+// 實測（2026-12-28）回 500 #1，不能用，所以同步時不再多查，FB 觸及留空。
 export const FB_REACH = "post_total_media_view_unique";
-let fbReachSupported: boolean | null = null;
-async function fbValues(id: string): Promise<Record<string, unknown>> {
-  const v = values(await graph(`${id}/video_insights`));
-  if (v[FB_REACH] === undefined && v.post_impressions_unique === undefined && fbReachSupported !== false) {
-    try {
-      const extra = values(await graph(`${id}/video_insights?metric=${FB_REACH}`));
-      if (extra[FB_REACH] !== undefined) {
-        v[FB_REACH] = extra[FB_REACH];
-        fbReachSupported = true;
-      } else if (v.blue_reels_play_count !== undefined) fbReachSupported = false; // 有播放量卻沒有這個指標 → 不再多查
-    } catch (e) {
-      if (kindOf(e) === "unsupported") fbReachSupported = false;
-    }
-  }
-  return v;
-}
 
 export async function fetchMetrics(platform: "FB" | "IG", videoId: string): Promise<{ metrics: Metrics; returned: string[] }> {
   const id = encodeURIComponent(videoId);
   if (platform === "FB") {
-    const v = await fbValues(id);
+    const v = values(await graph(`${id}/video_insights`));
     return { metrics: parseFb(v), returned: describe(v) };
   }
   try {
@@ -250,15 +237,16 @@ export async function checkMeta(): Promise<MetaCheck> {
     if (reels[0]) {
       const id = encodeURIComponent(reels[0].videoId);
       out.fb.metrics = describe(values(await graph(`${id}/video_insights`)));
-      // 觸及的替代指標另外測一次
-      if (!out.fb.metrics.includes(FB_REACH)) {
-        try {
-          const extra = values(await graph(`${id}/video_insights?metric=${FB_REACH}`));
-          if (extra[FB_REACH] !== undefined) out.fb.metrics.push(`${FB_REACH}（另外查詢）`);
-          else out.fb.unsupported = [`${FB_REACH}（沒有回傳）`];
-        } catch (e) {
-          out.fb.unsupported = [`${FB_REACH}（${kindOf(e) === "unsupported" ? "不支援" : scrub((e as Error).message).slice(0, 80)}）`];
-        }
+      // 觸及的替代指標：改從「貼文」層級測一次（只在測試連線時做，不影響同步）
+      try {
+        const raw = String((await graph(`${id}?fields=post_id`)).post_id ?? "");
+        if (!/^[\d_]+$/.test(raw)) throw new MetaError("notfound", "查不到這支影片的貼文編號");
+        const post = raw.includes("_") ? raw : `${page}_${raw}`;
+        const extra = values(await graph(`${post}/insights?metric=${FB_REACH}`));
+        if (extra[FB_REACH] !== undefined) out.fb.metrics.push(`貼文層級 ${FB_REACH}（可用）`);
+        else out.fb.unsupported = [`貼文層級 ${FB_REACH}（沒有回傳）`];
+      } catch (e) {
+        out.fb.unsupported = [`貼文層級 ${FB_REACH}（${scrub((e as Error).message).slice(0, 100)}）`];
       }
     }
     out.token.ok = true;

@@ -716,7 +716,7 @@ function CalculatorContent() {
                 onClick={handleGoToInquiry}
                 className="w-full py-4 px-6 rounded-full text-base font-extrabold text-brand-orange bg-white hover:bg-brand-cream hover:text-brand-orange-hover shadow-lg hover:shadow-xl transition-all duration-300 hover:scale-105 active:scale-95"
               >
-                {isBulkProject ? "前往專案詢價 ➔" : "前往正式詢價 ➔"}
+                {isBulkProject ? "前往專案詢價 ➔" : "取得正式報價 ➔"}
               </button>
             </div>
           </div>
@@ -738,7 +738,7 @@ function CalculatorContent() {
             onClick={handleAskOnLine}
             className="w-full py-3.5 px-6 rounded-full text-base font-extrabold text-white bg-[#06C755] hover:brightness-95 shadow-md hover:shadow-lg transition-all duration-300 hover:scale-105 active:scale-95 flex items-center justify-center gap-2"
           >
-            💬 加 Q醬 LINE 直接問
+            💬 加LINE詢問
           </button>
           {lineCopied && (
             <p className="text-[11px] text-center text-brand-orange font-bold">

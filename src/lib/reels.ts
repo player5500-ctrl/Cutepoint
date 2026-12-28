@@ -40,6 +40,11 @@ export interface Tags {
   opening: string;
   outroSec: number | null;
   traffic: "unknown" | "organic" | "paid";
+  // 實驗分析用（空白時由「集數紀錄」自動帶入）
+  episode?: string;
+  character?: string;
+  firstLaughSec?: number | null;
+  productionTime?: string;
 }
 export const emptyTags = (): Tags => ({ category: "", plot: "", tool: "", opening: "", outroSec: null, traffic: "unknown" });
 
@@ -56,12 +61,14 @@ export interface Reel {
   latest: { at: string; metrics: Metrics } | null;
   errors: Partial<Record<Win, { at: string; message: string; count: number }>>;
   audit: { at: string; window: Win; before: Metrics; after: Metrics; note: string }[];
+  // 不追蹤：不再向 Meta 查詢、不顯示失敗、不列入排行與週摘要；已存的資料保留，可恢復
+  ignored?: boolean;
 }
 
 export interface ReelStore {
   reels: Record<string, Reel>;
   // kind：失敗原因分類（token＝權杖失效）；platforms：各平台清單是否讀得到
-  lastSync: { at: string; ok: boolean; message: string; kind?: string; platforms?: Partial<Record<Platform, { ok: boolean; message: string }>> } | null;
+  lastSync: { at: string; ok: boolean; message: string; kind?: string; platforms?: Partial<Record<Platform, PlatformSync>> } | null;
 }
 export const emptyReelStore = (): ReelStore => ({ reels: {}, lastSync: null });
 
@@ -89,6 +96,7 @@ const offsetMin = (r: Reel, w: Win, now: Date) => Math.floor((now.getTime() - Da
 
 /** 目前可以擷取快照的時段（尚未有快照、已到目標時間、未超過寬限） */
 export function dueWindows(r: Reel, now: Date): Win[] {
+  if (r.ignored) return [];
   return (Object.keys(WINDOWS) as Win[]).filter((w) => {
     const m = offsetMin(r, w, now);
     return !r.snapshots[w] && m >= 0 && m <= LATE_LIMIT_MIN;
@@ -126,12 +134,20 @@ export function correct(r: Reel, w: Win, metrics: Metrics, note: string, now: Da
   r.snapshots[w] = { ...s, metrics };
 }
 
-export type Status = "ok" | "late" | "pending" | "due" | "failed" | "missing";
-export const STATUS_LABEL: Record<Status, string> = { ok: "同步成功", late: "逾時（不列比較）", pending: "待收集", due: "到期可收集", failed: "失敗（會重試）", missing: "沒抓到（不補）" };
+// ---------- 快照品質：依實際擷取時間與目標時間的差距 ----------
+export type Quality = "standard" | "delayed" | "reference";
+export const QUALITY_LABEL: Record<Quality, string> = { standard: "標準快照", delayed: "延遲快照", reference: "僅供參考" };
+export const quality = (s: Snapshot): Quality => (!s.qualified || s.offsetMin > 360 ? "reference" : s.offsetMin > 120 ? "delayed" : "standard");
+// 明顯異常（沒有播放卻有觀看時間）不列入排行
+export const abnormal = (m: Metrics) => m.views === 0 && ((m.avgWatchSec ?? 0) > 0 || (m.totalWatchSec ?? 0) > 0);
+
+export type Status = Quality | "pending" | "due" | "failed" | "missing" | "ignored";
+export const STATUS_LABEL: Record<Status, string> = { ...QUALITY_LABEL, pending: "待同步", due: "待同步（已到期）", failed: "同步失敗（會重試）", missing: "缺失（不回填）", ignored: "不追蹤" };
 
 export function statusOf(r: Reel, w: Win, now: Date): Status {
   const s = r.snapshots[w];
-  if (s) return s.qualified ? "ok" : "late";
+  if (s) return quality(s);
+  if (r.ignored) return "ignored";
   const m = now.getTime() - Date.parse(targetAt(r, w));
   if (m < 0) return "pending";
   if (m > LATE_LIMIT_MIN * 60_000) return "missing";
@@ -145,12 +161,14 @@ export const actualHours = (r: Reel, w: Win) => (r.snapshots[w] ? Math.round((Da
 export const qualified = (r: Reel, w: Win) => (r.snapshots[w]?.qualified ? r.snapshots[w]!.metrics : null);
 export const MIN_SAMPLE = 3;
 
-export function ranking(reels: Reel[], platform: Platform, w: Win) {
+export function ranking(reels: Reel[], platform: Platform, w: Win, standardOnly = false) {
   return reels
-    .filter((r) => r.platform === platform)
+    .filter((r) => r.platform === platform && !r.ignored)
     .flatMap((r) => {
-      const views = qualified(r, w)?.views;
-      return views === null || views === undefined ? [] : [{ reel: r, views }];
+      const m = qualified(r, w);
+      if (!m || m.views === null || abnormal(m)) return [];
+      const q = quality(r.snapshots[w]!);
+      return standardOnly && q !== "standard" ? [] : [{ reel: r, views: m.views, quality: q }];
     })
     .sort((a, b) => b.views - a.views);
 }
@@ -160,6 +178,43 @@ export function growth(r: Reel): { inc: number | null; rate: number | null } {
   const b = qualified(r, "h72")?.views ?? null;
   if (a === null || b === null) return { inc: null, rate: null };
   return { inc: b - a, rate: a > 0 ? Math.round(((b - a) / a) * 1000) / 10 : null };
+}
+
+/** 單一指標要顯示的文字：區分「真的 0」「未提供」「待同步」「同步失敗」「缺失」 */
+export function metricText(r: Reel, col: Win | "latest", key: MetricKey, now: Date): string {
+  const holder = col === "latest" ? r.latest : r.snapshots[col];
+  const v = holder?.metrics[key];
+  if (v !== null && v !== undefined) return v.toLocaleString();
+  if (holder) return "未提供";
+  if (col === "latest") return Object.keys(r.errors).length ? "同步失敗" : "待同步";
+  const s = statusOf(r, col, now);
+  return s === "failed" ? "同步失敗" : s === "missing" ? "缺失" : s === "ignored" ? "不追蹤" : "待同步";
+}
+
+// ---------- 同步規劃：到期快照優先，不重查全部歷史影片 ----------
+export const SYNC_BATCH = 30;
+export const RECENT_DAYS = 9; // 7 天快照期間內
+export function planTargets(reels: Reel[], now: Date, manual: boolean, limit = SYNC_BATCH): Reel[] {
+  const age = (iso: string) => now.getTime() - Date.parse(iso);
+  const stale = (manual ? 1 : 20) * 3600_000; // 快取：剛抓過的不重抓
+  return reels
+    .filter((r) => !r.ignored)
+    .filter((r) => dueWindows(r, now).length || (age(r.publishedAt) <= RECENT_DAYS * 86400_000 && (!r.latest || age(r.latest.at) > stale)) || (!r.latest && age(r.publishedAt) <= 30 * 86400_000))
+    .sort((a, b) => dueWindows(b, now).length - dueWindows(a, now).length || b.publishedAt.localeCompare(a.publishedAt))
+    .slice(0, limit);
+}
+
+/** 限流後的退避：1、2、4、8 小時（上限） */
+export const backoffMs = (count: number) => Math.min(2 ** Math.max(count - 1, 0), 8) * 3600_000;
+
+export interface PlatformSync {
+  ok: boolean;
+  message: string;
+  at?: string;
+  okAt?: string; // 最後成功同步
+  kind?: string;
+  rateCount?: number;
+  retryAfter?: string;
 }
 
 export const taipeiDay = (iso: string) => new Date(Date.parse(iso) + 8 * 3600_000).toISOString().slice(0, 10);
@@ -175,7 +230,7 @@ export function weeklySummary(reels: Reel[], now: Date): string {
   const to = taipeiDay(new Date(now.getTime() - 86400_000).toISOString());
   const lines = [`短影音週摘要（${from}～${to}，依發布日，台北時間）`];
   for (const p of ["FB", "IG"] as const) {
-    const week = reels.filter((r) => r.platform === p && taipeiDay(r.publishedAt) >= from && taipeiDay(r.publishedAt) <= to);
+    const week = reels.filter((r) => r.platform === p && !r.ignored && taipeiDay(r.publishedAt) >= from && taipeiDay(r.publishedAt) <= to);
     lines.push(`【${p}】發布 ${week.length} 支`);
     for (const w of Object.keys(WINDOWS) as Win[]) {
       const rank = ranking(week, p, w);
@@ -250,8 +305,9 @@ export function parseFb(v: Record<string, unknown>): Metrics {
     // 舊的觸及（post_impressions_unique）Meta 已於 2026-06 停用，改用替代指標「不重複觀看者」
     reach: num(v.post_total_media_view_unique) ?? num(v.post_impressions_unique),
     likes: sum(v.post_video_likes_by_reaction_type),
-    comments: social ? num(social.COMMENT) : null,
-    shares: social ? num(social.SHARE) : null,
+    // Meta 只列出不是 0 的項目：有回傳這個欄位但沒列出 → 0；整個欄位沒回傳 → null（使用者 2026-12-28 決定）
+    comments: social && typeof social === "object" ? (num(social.COMMENT) ?? 0) : null,
+    shares: social && typeof social === "object" ? (num(social.SHARE) ?? 0) : null,
     avgWatchSec: sec(num(v.post_video_avg_time_watched)),
     totalWatchSec: sec(num(v.post_video_view_time)),
     completionRate: completionFromGraph(v.post_video_retention_graph),

@@ -40,7 +40,7 @@ t("每天抓一次：滿時點後 36 小時內第一次抓到的算數，記下�
   const c = make(); R.applyCapture(c, m(1), at(23.9), "meta_api"); assert.equal(c.snapshots.h24, undefined); // 未滿不抓
   // 舊資料中標為逾時的快照仍不列入排行
   const d = make(); R.applyCapture(d, m(1), at(25), "meta_api"); d.snapshots.h24.qualified = false;
-  assert.equal(R.statusOf(d, "h24", at(26)), "late"); assert.equal(R.ranking([d], "IG", "h24").length, 0);
+  assert.equal(R.statusOf(d, "h24", at(26)), "reference"); assert.equal(R.ranking([d], "IG", "h24").length, 0);
 });
 t("舊影片不回填", () => {
   const r = make();
@@ -97,9 +97,11 @@ t("Meta 回應解析：缺的指標是 null，不是 0", () => {
   assert.equal(ig.avgWatchSec, 4.3); assert.equal(ig.retention3s, 60);
   assert.equal(ig.completionRate, null); assert.equal(ig.newFollowers, null); assert.equal(ig.totalWatchSec, null);
   const fb = R.parseFb({ blue_reels_play_count: 200, post_video_view_time: 65000, post_video_social_actions: { COMMENT: 2 }, post_video_followers: 1 });
-  assert.equal(fb.views, 200); assert.equal(fb.totalWatchSec, 65); assert.equal(fb.comments, 2); assert.equal(fb.shares, null);
+  assert.equal(fb.views, 200); assert.equal(fb.totalWatchSec, 65); assert.equal(fb.comments, 2); assert.equal(fb.shares, 0); // 欄位有回傳但沒列出 → 0
   assert.equal(fb.reach, null); assert.equal(fb.likes, null); assert.equal(fb.completionRate, null); assert.equal(fb.newFollowers, 1);
   assert.equal(R.parseFb({}).views, null);
+  assert.equal(R.parseFb({}).comments, null); assert.equal(R.parseFb({}).shares, null); // 整個欄位沒回傳 → 不填 0
+  assert.equal(R.parseFb({ post_video_social_actions: {} }).comments, 0);
   assert.equal(R.parseFb({ post_total_media_view_unique: 77 }).reach, 77);
   assert.equal(R.parseFb({ post_impressions_unique: 5 }).reach, 5);
 });
@@ -114,5 +116,16 @@ t("Meta 錯誤分類", () => {
   assert.equal(R.classify(4), "rate"); assert.equal(R.classify(80001), "rate");
   assert.equal(R.classify(100, 33), "notfound"); assert.equal(R.classify(100), "unsupported");
   assert.equal(R.classify(1), "other");
+});
+t("不追蹤：不擷取、不算失敗、不進排行，恢復後照常", () => {
+  const a = make(); R.applyCapture(a, m(7), at(25), "meta_api");
+  const b = make(); b.ignored = true;
+  assert.deepEqual(R.dueWindows(b, at(25)), []);
+  R.recordError(b, "x", at(25)); assert.deepEqual(b.errors, {});
+  assert.deepEqual(R.applyCapture(b, m(3), at(25), "meta_api"), []); assert.equal(b.snapshots.h24, undefined);
+  assert.equal(R.statusOf(b, "h24", at(25)), "ignored");
+  a.ignored = true; assert.equal(R.ranking([a], "IG", "h24").length, 0); assert.equal(a.snapshots.h24.metrics.views, 7); // 資料保留
+  a.ignored = false; assert.equal(R.ranking([a], "IG", "h24").length, 1);
+  b.ignored = false; assert.deepEqual(R.dueWindows(b, at(25)), ["h24"]);
 });
 console.log(process.exitCode ? `有檢查失敗（通過 ${n}）` : `check-reels ${n} 項 PASS`);
