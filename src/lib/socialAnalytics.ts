@@ -75,7 +75,7 @@ function makePeriod(key: RangeKey, start: string, end: string, today: string, la
   };
 }
 
-// 近 7 天 = 6daysAgo～today（含今天，共 7 個日曆日）；近 30 天 = 29daysAgo～today
+// 7d／30d 只含完整日（到昨天為止），比較期間為緊接在前的同長度完整日
 export function resolvePeriod(
   key: string | null | undefined,
   custom?: { start?: string | null; end?: string | null },
@@ -83,7 +83,7 @@ export function resolvePeriod(
 ): Period {
   const today = taipeiDate(now);
   if (key === "today") return makePeriod("today", today, today, today, "今天");
-  if (key === "30d") return makePeriod("30d", shiftDate(today, -29), today, today, "近 30 天");
+  if (key === "30d") return makePeriod("30d", shiftDate(today, -30), shiftDate(today, -1), today, "最近 30 個完整日");
   if (key === "custom" && isDateStr(custom?.start) && isDateStr(custom?.end)) {
     const end = custom.end > today ? today : custom.end;
     let start = custom.start;
@@ -91,7 +91,7 @@ export function resolvePeriod(
     if (daysBetween(start, end) > 366) start = shiftDate(end, -365);
     return makePeriod("custom", start, end, today, fmtRange(start, end));
   }
-  return makePeriod("7d", shiftDate(today, -6), today, today, "近 7 天");
+  return makePeriod("7d", shiftDate(today, -7), shiftDate(today, -1), today, "最近 7 個完整日");
 }
 
 // 週報用：最近 7 個完整日（7daysAgo～yesterday），比較期間 14daysAgo～8daysAgo
@@ -232,7 +232,7 @@ export interface CutepointAnalytics {
   topPages: { path: string; views: number }[];
   sources: { source: string; sessions: number }[];
   topEvents: { name: string; count: number }[];
-  trend: { date: string; users: number; views: number }[];
+  trend: { date: string; users: number | null; views: number | null }[]; // null = GA4 沒有該日資料
   trendGaDays: number; // GA 實際回傳的日期數（用來檢查日期範圍）
   facebook: SocialAnalytics;
   instagram: SocialAnalytics;
@@ -240,6 +240,8 @@ export interface CutepointAnalytics {
   utmQuality: UtmQuality;
   hosts: HostRow[];
   backendInquiries: number | null; // 後端確認成功建立的詢價單數（無法讀取為 null）
+  prevBackendInquiries?: number | null;
+  adminTraffic?: { views: number; sessions: number } | null; // 已排除的 /admin 流量（查核用）
   fetchedAt: string;
 }
 
@@ -835,18 +837,18 @@ export function buildEpisodes(sessionsRep: Ga4Report, eventsRep: Ga4Report): Epi
   );
 }
 
-// 補齊期間內每一天（GA4 沒有流量的日子不會回傳該列；過去日期補 0 屬真實零值）
+// 列出期間內每一天；GA4 沒回傳的日子是「沒有資料」（null），不當成 0
 export function fillTrend(
   rep: Ga4Report,
   start: string,
   end: string
-): { rows: { date: string; users: number; views: number }[]; gaDays: number } {
+): { rows: { date: string; users: number | null; views: number | null }[]; gaDays: number } {
   const got = new Map<string, { users: number; views: number }>();
   for (const r of rep.rows ?? []) got.set(dim(r, 0), { users: met(r, 0), views: met(r, 1) });
   const rows = listDates(start, end).map((d) => {
     const key = d.replace(/-/g, "");
     const v = got.get(key);
-    return { date: key, users: v?.users ?? 0, views: v?.views ?? 0 };
+    return { date: key, users: v ? v.users : null, views: v ? v.views : null };
   });
   return { rows, gaDays: got.size };
 }
@@ -883,10 +885,16 @@ export function buildHealth(a: CutepointAnalytics | null, ctx: HealthContext): H
     if (a.trendGaDays > a.period.days) {
       out.push({ id: "range", level: "error", title: "日期範圍錯誤", detail: `預期 ${a.period.days} 天，GA4 回傳 ${a.trendGaDays} 天。` });
     }
+    if (a.trendGaDays < a.period.days) {
+      out.push({ id: "ga_days_missing", level: "warn", title: `有 ${a.period.days - a.trendGaDays} 天沒有收到 GA4 資料`, detail: "可能尚在處理、追蹤中斷或當天真的沒有訪客；本期合計可能偏低，不要直接判定為下跌。" });
+    }
+    if (a.totals.calc.events === 0 && a.funnel.calcPageSessions > 0) {
+      out.push({ id: "calc_missing", level: "warn", title: "沒有收到有效試算資料", detail: `有 ${a.funnel.calcPageSessions} 個工作階段進入試算頁，但沒有 calculate_price 事件，請確認追蹤是否正常。` });
+    }
     const preview = a.hosts.filter((h) => h.host.toLowerCase() !== PROD_HOST);
     const previewSessions = preview.reduce((s, h) => s + h.sessions, 0);
     if (previewSessions > 0) {
-      out.push({ id: "preview_host", level: "warn", title: "偵測到非正式網域流量", detail: `${preview.map((h) => `${h.host}（${h.sessions}）`).join("、")} 已計入統計。多半是預覽或測試網址，建議先在 GA4 用「測試模式」驗證內部流量篩選。` });
+      out.push({ id: "preview_host", level: "info", title: "已排除非正式網域流量", detail: `${preview.map((h) => `${h.host}（${h.sessions}）`).join("、")} 沒有計入經營指標，原始資料仍在 GA4。` });
     }
     const q = a.utmQuality;
     if (q.socialSessions > 0 && q.noCampaign / q.socialSessions >= 0.5) {
@@ -1468,19 +1476,21 @@ export function reviewReels(all: LatestPost[], records: EpisodeRecord[], today: 
   const best: string[] = [];
   const weak: string[] = [];
   const dropoff: string[] = [];
-  for (const pf of ["FB", "IG"] as Platform[]) {
-    const g = recent.filter((p) => p.platform === pf && primaryRatio(p) !== null).sort((a, b) => primaryRatio(b)! - primaryRatio(a)!);
+  for (const [pf, cat] of (["FB", "IG"] as Platform[]).flatMap((x) => CATEGORIES.map((c) => [x, c] as const))) {
+    const g = recent.filter((p) => p.platform === pf && categoryOf(p.title, p.episode) === cat && primaryRatio(p) !== null).sort((a, b) => primaryRatio(b)! - primaryRatio(a)!);
+    if (!g.length) continue;
     if (g.length < 3) {
-      best.push(`${pf}：近 14 天可比較的短影音只有 ${g.length} 支，樣本不足。`);
+      best.push(`${pf}・${cat}：近 14 天可比較的短影音只有 ${g.length} 支，樣本不足。`);
       continue;
     }
     const top = g[0];
     const low = g[g.length - 1];
-    best.push(`${postName(top)}（${primaryCount(top)} ${pf === "IG" ? "觸及" : "瀏覽者"}）`);
-    weak.push(`${postName(low)}（${primaryCount(low)} ${pf === "IG" ? "觸及" : "瀏覽者"}）`);
+    best.push(`${pf}・${cat}：${postName(top)}（${primaryCount(top)} ${pf === "IG" ? "觸及" : "瀏覽者"}）`);
+    weak.push(`${pf}・${cat}：${postName(low)}（${primaryCount(low)} ${pf === "IG" ? "觸及" : "瀏覽者"}）`);
     if (low.retention3s !== undefined && low.retention3s < 50) dropoff.push(`${postName(low)}：前段觀看留存 ${low.retention3s}%，開場可能沒抓住觀眾。`);
     if (low.avgWatchPct !== undefined && low.avgWatchPct < 50) dropoff.push(`${postName(low)}：平均只看 ${low.avgWatchPct}%，中段節奏或長度值得檢查。`);
   }
+  if (!best.length) best.push("近 14 天沒有可比較的短影音，樣本不足。");
   if (!dropoff.length) dropoff.push("沒有足夠的留存／觀看百分比資料，無法判斷流失原因。");
 
   const keep: string[] = [];
@@ -1523,6 +1533,36 @@ export function followersByPlatform(store: SocialStore): Record<Platform, { late
     };
   }
   return res;
+}
+
+// ---------- 影片分類（由文案自動判斷，不需手動輸入） ----------
+export const CATEGORIES = ["鳥生涼言", "鳥事四起", "3D商品影片", "未分類"] as const;
+export type Category = (typeof CATEGORIES)[number];
+export function categoryOf(title?: string, episode?: string | null, manual?: string): Category {
+  if (manual && (CATEGORIES as readonly string[]).includes(manual)) return manual as Category;
+  const t = title ?? "";
+  if (/鳥生涼言/.test(t)) return "鳥生涼言";
+  if (episode || extractEpisode(t) || /鳥事四起|鳥家族|鸚鵡日常|feathered ?chaos/i.test(t)) return "鳥事四起";
+  if (/3D|公仔|列印|浮雕|客製/i.test(t)) return "3D商品影片";
+  return "未分類";
+}
+
+// ---------- 資料完整性：每個指標有幾支拿得到（缺值不當 0） ----------
+export interface CoverageRow {
+  retention3s?: number | null;
+  completionRate?: number | null;
+  shares?: number | null;
+  views?: number | null;
+  newFollowers?: number | null;
+}
+export function coverage(rows: CoverageRow[]): { label: string; have: number }[] {
+  const has = (v: number | null | undefined) => v !== null && v !== undefined;
+  return [
+    { label: "前3秒留存", have: rows.filter((r) => has(r.retention3s)).length },
+    { label: "完播率", have: rows.filter((r) => has(r.completionRate)).length },
+    { label: "分享率", have: rows.filter((r) => has(r.shares) && (r.views ?? 0) > 0).length },
+    { label: "增粉", have: rows.filter((r) => has(r.newFollowers)).length },
+  ];
 }
 
 // 主指標比例：IG = 觸及人數 ÷ 追蹤者；FB = 瀏覽者 ÷ 追蹤者（兩者定義不同，不直接比較）
@@ -1597,7 +1637,7 @@ export function buildInsights(input: InsightInput): Insights {
     improve.push("上期樣本少於 5 位使用者，增減幅度僅供參考。");
   }
   if (t.calc.users > 0 && t.calc.users >= p.calc.users && p.calc.users > 0) good.push(`不重複試算人數 ${t.calc.users} 人，不低於上期。`);
-  if (t.inquiry.events > 0) good.push(`本期有 ${t.inquiry.events} 筆正式詢價。`);
+  if ((a.backendInquiries ?? 0) > 0) good.push(`本期有 ${a.backendInquiries} 筆正式詢價單。`);
   const fbIg = a.facebook.sessions + a.instagram.sessions;
   if (fbIg > 0 && a.facebook.inquirySessions + a.instagram.inquirySessions > 0) good.push("FB／IG 導入的流量已出現詢價。");
 
@@ -1651,7 +1691,10 @@ export function buildWeeklyReport(input: InsightInput & { health: HealthIssue[];
   lines.push("## 1. 本週與上週流量比較");
   lines.push("| 指標 | 本期 | 上期 | 變化 |", "|---|---|---|---|");
   lines.push(row("網站使用者", t.users, p.users), row("網站瀏覽量", t.pageViews, p.pageViews), row("工作階段", t.sessions, p.sessions));
-  lines.push(row("不重複試算人數", t.calc.users, p.calc.users), row("LINE 點擊（事件）", t.line.events, p.line.events), row("正式詢價（事件）", t.inquiry.events, p.inquiry.events));
+  lines.push(row("不重複試算人數", t.calc.users, p.calc.users), row("LINE 點擊（事件）", t.line.events, p.line.events), row("GA4 詢價事件", t.inquiry.events, p.inquiry.events));
+  const inq = a.backendInquiries;
+  const prevInq = a.prevBackendInquiries ?? null;
+  lines.push(inq !== null && prevInq !== null ? row("正式詢價單（後端）", inq, prevInq) : `| 正式詢價單（後端） | ${inq ?? "未取得"} | ${prevInq ?? "未取得"} | — |`);
   lines.push("");
   lines.push("## 2. FB、IG 導流（GA4，工作階段口徑）");
   lines.push("| 平台 | 導入工作階段 | 有試算 | 點 LINE | 有詢價 | 詢價轉換率 |", "|---|---|---|---|---|---|");
@@ -1671,7 +1714,8 @@ export function buildWeeklyReport(input: InsightInput & { health: HealthIssue[];
   lines.push("## 5. 價格試算與詢價表現");
   lines.push(`- 試算：${t.calc.events} 次／${t.calc.users} 人（${t.calc.sessions} 個工作階段）`);
   lines.push(`- LINE 點擊：${t.line.events} 次／${t.line.sessions} 個工作階段（點擊不等於實際詢問）`);
-  lines.push(`- 正式詢價：${t.inquiry.events} 筆`);
+  lines.push(`- 正式詢價單（後端）：${a.backendInquiries === null ? "未取得" : `${a.backendInquiries} 筆`}`);
+  lines.push(`- GA4 詢價事件：${t.inquiry.events} 次`);
   lines.push("");
   lines.push("## 6. 數據異常或缺漏");
   if (health.length) for (const h of health) lines.push(`- [${h.level === "error" ? "錯誤" : h.level === "warn" ? "注意" : "提示"}] ${h.title}：${h.detail}`);

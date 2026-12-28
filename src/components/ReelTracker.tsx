@@ -1,0 +1,303 @@
+"use client";
+
+// 短影音 24H／72H／7天 成效追蹤
+import { useEffect, useState } from "react";
+import { getAdminKey } from "@/components/AdminGate";
+import {
+  dueWindows, growth, METRICS, MIN_SAMPLE, qualified, ranking, statusOf, STATUS_LABEL, taipeiDay, targetAt, WIN_LABEL, weeklySummary,
+  type Metrics, type Platform, type Reel, type ReelStore, type Status, type Tags, type Win,
+} from "@/lib/reels";
+import { CATEGORIES, categoryOf, coverage, rate } from "@/lib/socialAnalytics";
+
+const WINS: Win[] = ["h24", "h72", "d7"];
+const catOf = (r: Reel) => categoryOf(r.title, null, r.tags.category);
+const tw = (iso: string) => new Date(iso).toLocaleString("zh-TW", { timeZone: "Asia/Taipei", hour12: false, month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
+const nf = (v: number | null | undefined) => (v === null || v === undefined ? "—" : v.toLocaleString());
+const box = "bg-white rounded-3xl border border-brand-border shadow-sm p-4 sm:p-6 min-w-0";
+const input = "border border-brand-border rounded-lg px-2 py-1.5 text-xs bg-white w-full min-h-[36px]";
+const btn = "min-h-[40px] px-4 rounded-full text-xs font-extrabold border border-brand-border bg-white hover:bg-gray-50 disabled:opacity-40";
+const TONE: Record<Status, string> = {
+  ok: "bg-emerald-100 text-emerald-800", late: "bg-amber-100 text-amber-800", pending: "bg-gray-100 text-gray-600",
+  due: "bg-blue-100 text-blue-800", failed: "bg-red-100 text-red-700", missing: "bg-gray-100 text-gray-500",
+};
+const TRAFFIC = { unknown: "未標示", organic: "自然", paid: "付費" };
+const outroLabel = (s: number | null) => (s === null ? "" : `${s} 秒`);
+const emptyFilters = { platform: "", from: "", to: "", category: "", plot: "", tool: "", opening: "", outro: "", traffic: "" };
+
+async function call(path: string, body?: unknown) {
+  const res = await fetch(path, {
+    method: body === undefined ? "GET" : "POST",
+    headers: { "x-admin-key": getAdminKey(), "Content-Type": "application/json" },
+    body: body === undefined ? undefined : JSON.stringify(body),
+    cache: "no-store",
+  });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(json.error || `HTTP ${res.status}`);
+  return json;
+}
+
+function MetricForm({ initial, noteRequired, onSave, onCancel }: { initial?: Metrics; noteRequired: boolean; onSave: (m: Record<string, string>, note: string) => void; onCancel: () => void }) {
+  const [v, setV] = useState<Record<string, string>>(() => Object.fromEntries(METRICS.map(([k]) => [k, initial?.[k] === null || !initial ? "" : String(initial[k])])));
+  const [note, setNote] = useState("");
+  return (
+    <form className="mt-2 space-y-2" onSubmit={(e) => { e.preventDefault(); onSave(v, note); }}>
+      <p className="text-[11px] text-brand-muted">沒有的數字請留空白，不要填 0。</p>
+      <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+        {METRICS.map(([k, label]) => (
+          <label key={k} className="text-[11px]">{label}
+            <input className={input} type="number" min="0" step="any" required={k === "views"} value={v[k]} onChange={(e) => setV({ ...v, [k]: e.target.value })} />
+          </label>
+        ))}
+      </div>
+      {noteRequired && <input className={input} required placeholder="更正原因（必填）" value={note} onChange={(e) => setNote(e.target.value)} />}
+      <div className="flex gap-2">
+        <button className={btn}>儲存</button>
+        <button type="button" className={btn} onClick={onCancel}>取消</button>
+      </div>
+    </form>
+  );
+}
+
+function ReelCard({ r, now, act }: { r: Reel; now: Date; act: (body: object) => Promise<boolean> }) {
+  const [edit, setEdit] = useState<"" | "tags" | "manual" | Win>("");
+  const [tags, setTags] = useState<Tags>(r.tags);
+  const [len, setLen] = useState("");
+  const g = growth(r);
+  const due = dueWindows(r, now);
+  const save = async (body: object) => { if (await act({ id: r.id, ...body })) setEdit(""); };
+  const columns = [
+    ...WINS.map((w) => ({ key: w, label: WIN_LABEL[w], metrics: r.snapshots[w]?.metrics })),
+    { key: "latest" as const, label: "最新累計", metrics: r.latest?.metrics },
+  ];
+  return (
+    <article className={`${box} text-xs font-semibold text-brand-dark space-y-3`}>
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div className="min-w-0">
+          <p className="font-black break-words">【{r.platform}】{r.title.slice(0, 80) || "（無文字）"}</p>
+          <p className="text-[11px] text-brand-muted">
+            發布 {tw(r.publishedAt)}｜片長 {r.lengthSec ? `${Math.round(r.lengthSec)} 秒` : "未提供"}｜{catOf(r)}｜{TRAFFIC[r.tags.traffic]}
+            {r.url && <> ｜<a className="underline" href={r.url} target="_blank" rel="noreferrer">開啟影片</a></>}
+          </p>
+        </div>
+        <div className="flex gap-2">
+          {!!due.length && <button className={btn} onClick={() => setEdit("manual")}>手動填寫 {due.map((w) => WIN_LABEL[w]).join("／")}</button>}
+          <button className={btn} onClick={() => { setTags(r.tags); setEdit(edit === "tags" ? "" : "tags"); }}>分類</button>
+        </div>
+      </div>
+
+      <div className="flex flex-wrap gap-2">
+        {WINS.map((w) => {
+          const s = statusOf(r, w, now);
+          const snap = r.snapshots[w];
+          return (
+            <div key={w} className="rounded-xl border border-brand-border p-2">
+              <span className={`inline-block rounded-full px-2 py-0.5 text-[11px] font-black ${TONE[s]}`}>{WIN_LABEL[w]}｜{STATUS_LABEL[s]}</span>
+              <p className="text-[11px] text-brand-muted mt-1">目標 {tw(targetAt(r, w))}</p>
+              {snap && (
+                <p className="text-[11px] text-brand-muted">
+                  實際 {tw(snap.capturedAt)}（+{snap.offsetMin} 分，{snap.source === "manual" ? "手動" : "Meta API"}）
+                  <button className="underline ml-1" onClick={() => setEdit(w)}>更正</button>
+                </p>
+              )}
+              {r.errors[w] && !snap && <p className="text-[11px] text-red-700 break-words">{r.errors[w]!.message}（已試 {r.errors[w]!.count} 次）</p>}
+            </div>
+          );
+        })}
+      </div>
+
+      <div className="overflow-x-auto">
+        <table className="w-full min-w-[320px] text-[11px]">
+          <thead><tr className="text-brand-muted"><th className="text-left">指標</th>{columns.map((c) => <th key={c.key} className="text-right">{c.label}</th>)}</tr></thead>
+          <tbody>
+            {METRICS.map(([k, label]) => (
+              <tr key={k} className="border-t border-gray-100"><td>{label}</td>{columns.map((c) => <td key={c.key} className="text-right">{nf(c.metrics?.[k])}</td>)}</tr>
+            ))}
+            <tr className="border-t border-gray-100">
+              <td>分享率%</td>
+              {columns.map((c) => <td key={c.key} className="text-right">{nf(c.metrics && c.metrics.shares !== null && c.metrics.views !== null ? rate(c.metrics.shares, c.metrics.views) : null)}</td>)}
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <p className="text-[11px]">24H→72H 增量 {nf(g.inc)}｜成長率 {g.rate === null ? "—" : `${g.rate}%`}{g.inc === null && "（需兩個合格快照）"}</p>
+      {!!r.audit.length && (
+        <details className="text-[11px]"><summary className="cursor-pointer">更正紀錄 {r.audit.length} 筆</summary>
+          {r.audit.map((a, i) => <p key={i}>{tw(a.at)} {WIN_LABEL[a.window]} 播放 {nf(a.before.views)} → {nf(a.after.views)}：{a.note}</p>)}
+        </details>
+      )}
+
+      {edit === "tags" && (
+        <form className="space-y-2" onSubmit={(e) => { e.preventDefault(); save({ action: "tags", tags, lengthSec: len }); }}>
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+            <label className="text-[11px]">影片分類
+              <select className={input} value={(CATEGORIES as readonly string[]).includes(tags.category) ? tags.category : ""} onChange={(e) => setTags({ ...tags, category: e.target.value })}>
+                <option value="">自動判斷（{categoryOf(r.title)}）</option>
+                {CATEGORIES.map((c) => <option key={c}>{c}</option>)}
+              </select>
+            </label>
+            {([["plot", "劇情類型"], ["opening", "開場方式"]] as const).map(([k, label]) => (
+              <label key={k} className="text-[11px]">{label}<input className={input} list={`dl-${k}`} value={tags[k]} onChange={(e) => setTags({ ...tags, [k]: e.target.value })} /></label>
+            ))}
+            <label className="text-[11px]">製作工具
+              <select className={input} value={tags.tool} onChange={(e) => setTags({ ...tags, tool: e.target.value as Tags["tool"] })}>
+                <option value="">未標示</option><option>Flow</option><option>Muse</option><option>其他</option>
+              </select>
+            </label>
+            <label className="text-[11px]">片尾秒數<input className={input} type="number" min="0" step="any" value={tags.outroSec ?? ""} onChange={(e) => setTags({ ...tags, outroSec: e.target.value === "" ? null : Number(e.target.value) })} /></label>
+            <label className="text-[11px]">流量
+              <select className={input} value={tags.traffic} onChange={(e) => setTags({ ...tags, traffic: e.target.value as Tags["traffic"] })}>
+                <option value="unknown">未標示</option><option value="organic">自然</option><option value="paid">付費</option>
+              </select>
+            </label>
+            <label className="text-[11px]">片長（秒）<input className={input} type="number" min="1" step="any" placeholder={r.lengthSec ? String(Math.round(r.lengthSec)) : "未提供"} value={len} onChange={(e) => setLen(e.target.value)} /></label>
+          </div>
+          <div className="flex gap-2"><button className={btn}>儲存</button><button type="button" className={btn} onClick={() => setEdit("")}>取消</button></div>
+        </form>
+      )}
+      {edit === "manual" && <MetricForm noteRequired={false} onCancel={() => setEdit("")} onSave={(metrics) => save({ action: "manual", metrics })} />}
+      {(edit === "h24" || edit === "h72" || edit === "d7") && (
+        <MetricForm key={edit} initial={r.snapshots[edit]?.metrics} noteRequired onCancel={() => setEdit("")} onSave={(metrics, note) => save({ action: "correct", window: edit, metrics, note })} />
+      )}
+    </article>
+  );
+}
+
+export default function ReelTracker() {
+  const [store, setStore] = useState<ReelStore | null>(null);
+  const [ready, setReady] = useState(true);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [now, setNow] = useState(() => new Date());
+  const [f, setF] = useState(emptyFilters);
+  const [win, setWin] = useState<Win>("h24");
+  const [limit, setLimit] = useState(10);
+  const [copied, setCopied] = useState(false);
+
+  const load = () =>
+    call("/api/admin/reels")
+      .then((j) => { setStore(j.store); setReady(j.metaReady); setNow(new Date()); })
+      .catch((e) => setError(e.message));
+  useEffect(() => { load(); }, []);
+
+  const sync = async () => {
+    setBusy(true);
+    setError("");
+    try { await call("/api/admin/reels/sync?all=1", {}); } catch (e) { setError((e as Error).message); }
+    await load();
+    setBusy(false);
+  };
+  const act = async (body: object) => {
+    setError("");
+    try { const j = await call("/api/admin/reels", body); setStore(j.store); setNow(new Date()); return true; }
+    catch (e) { setError((e as Error).message); return false; }
+  };
+
+  if (!store) return <div className={box}><p role="status" className="text-xs font-bold">{error ? `讀取失敗：${error}` : "讀取中…"}</p>{error && <button className={btn} onClick={() => { setError(""); load(); }}>重試</button>}</div>;
+
+  const all = Object.values(store.reels).sort((a, b) => b.publishedAt.localeCompare(a.publishedAt));
+  const list = all.filter((r) => {
+    const d = taipeiDay(r.publishedAt);
+    return (!f.platform || r.platform === f.platform) && (!f.from || d >= f.from) && (!f.to || d <= f.to) &&
+      (!f.category || catOf(r) === f.category) && (!f.plot || r.tags.plot === f.plot) && (!f.tool || r.tags.tool === f.tool) &&
+      (!f.opening || r.tags.opening === f.opening) && (!f.outro || outroLabel(r.tags.outroSec) === f.outro) && (!f.traffic || r.tags.traffic === f.traffic);
+  });
+  const uniq = (get: (r: Reel) => string) => [...new Set(all.map(get).filter(Boolean))];
+  const due = all.flatMap((r) => dueWindows(r, now).map((w) => `${r.platform} ${r.title.slice(0, 12) || r.videoId}（${WIN_LABEL[w]}）`));
+  const select = (key: keyof typeof emptyFilters, label: string, options: [string, string][]) => (
+    <label className="text-[11px]">{label}
+      <select className={input} value={f[key]} onChange={(e) => setF({ ...f, [key]: e.target.value })}>
+        <option value="">全部</option>
+        {options.map(([v, t]) => <option key={v} value={v}>{t}</option>)}
+      </select>
+    </label>
+  );
+  const same = (a: string[]) => a.map((x): [string, string] => [x, x]);
+  const summary = CATEGORIES.filter((c) => list.some((r) => catOf(r) === c))
+    .map((c) => `■ ${c}\n${weeklySummary(list.filter((r) => catOf(r) === c), now)}`)
+    .join("\n\n") || weeklySummary(list, now);
+
+  return (
+    <div className="space-y-4 text-brand-dark">
+      <div className={`${box} space-y-2 text-xs font-semibold`}>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p role="status">
+            {store.lastSync ? <><span className={store.lastSync.ok ? "text-emerald-700" : "text-red-700"}>{store.lastSync.ok ? "✓ 最近一次更新成功" : "⚠ 最近一次更新有問題"}</span>　{tw(store.lastSync.at)}｜{store.lastSync.message}</> : "尚未同步過"}
+          </p>
+          <div className="flex gap-2">
+            <button className={btn} disabled={busy || !ready} onClick={sync}>{busy ? "同步中…" : "立即同步／重試"}</button>
+            <button className={btn} onClick={() => {
+              const url = URL.createObjectURL(new Blob([JSON.stringify(store, null, 2)], { type: "application/json" }));
+              const a = document.createElement("a");
+              a.href = url; a.download = `短影音快照備份_${taipeiDay(new Date().toISOString())}.json`; a.click();
+              setTimeout(() => URL.revokeObjectURL(url), 1000);
+            }}>下載備份</button>
+          </div>
+        </div>
+        {!ready && <p className="text-amber-700">尚未設定 Meta 權杖（META_PAGE_TOKEN），目前無法自動抓資料。</p>}
+        {!!due.length && <p role="alert" className="text-blue-800">⏰ 有 {due.length} 個快照到期：{due.slice(0, 5).join("、")}</p>}
+        {error && <p role="alert" className="text-red-700">{error}</p>}
+        <p className="text-[11px] text-brand-muted">目標時間後 1 小時內算合格；逾時不列入比較。上線前發布的影片沒有當時的快照，不會回填。時間為台北時間。</p>
+      </div>
+
+      <div className={`${box} grid grid-cols-2 sm:grid-cols-5 gap-2 font-semibold`}>
+        {select("platform", "平台", [["FB", "Facebook"], ["IG", "Instagram"]])}
+        {(["from", "to"] as const).map((k) => (
+          <label key={k} className="text-[11px]">{k === "from" ? "發布日起" : "發布日迄"}<input className={input} type="date" value={f[k]} onChange={(e) => setF({ ...f, [k]: e.target.value })} /></label>
+        ))}
+        {select("category", "影片分類", same([...CATEGORIES]))}
+        {select("plot", "劇情類型", same(uniq((r) => r.tags.plot)))}
+        {select("tool", "Flow／Muse", same(["Flow", "Muse", "其他"]))}
+        {select("opening", "開場方式", same(uniq((r) => r.tags.opening)))}
+        {select("outro", "片尾長度", same(uniq((r) => outroLabel(r.tags.outroSec))))}
+        {select("traffic", "流量", [["organic", "自然"], ["paid", "付費"], ["unknown", "未標示"]])}
+        <button className={`${btn} self-end`} onClick={() => setF(emptyFilters)}>清除篩選</button>
+      </div>
+      {(["plot", "opening"] as const).map((k) => <datalist key={k} id={`dl-${k}`}>{uniq((r) => r.tags[k]).map((v) => <option key={v} value={v} />)}</datalist>)}
+
+      <div className={`${box} space-y-3 text-xs font-semibold`}>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className="font-black text-sm">播放量排名與比較</h3>
+          <div className="flex gap-1">{WINS.map((w) => <button key={w} aria-pressed={win === w} className={`${btn} ${win === w ? "!bg-brand-dark text-white" : ""}`} onClick={() => setWin(w)}>{WIN_LABEL[w]}</button>)}</div>
+        </div>
+        {CATEGORIES.filter((c) => (f.category ? c === f.category : c !== "未分類" || list.some((r) => catOf(r) === c))).map((c) => (
+          <section key={c} aria-label={c} className="space-y-1 border-t border-gray-100 pt-2">
+            <h4 className="font-black">{c}</h4>
+            <div className="grid sm:grid-cols-2 gap-4">
+              {(["FB", "IG"] as Platform[]).filter((p) => !f.platform || f.platform === p).map((p) => {
+                const group = list.filter((r) => r.platform === p && catOf(r) === c);
+                const rank = ranking(group, p, win);
+                const got = coverage(rank.map((x) => qualified(x.reel, win)!));
+                return (
+                  <div key={p} className="min-w-0">
+                    <p className="font-black">{p}（合格 {rank.length} 支，缺資料或逾時 {group.length - rank.length} 支）</p>
+                    {rank.length < MIN_SAMPLE && <p className="text-[11px] text-amber-700">樣本不足（少於 {MIN_SAMPLE} 支），不下結論。</p>}
+                    {!!rank.length && <p className={`text-[11px] ${got.every((i) => i.have === rank.length) ? "text-emerald-700" : "text-amber-700"}`}>有資料：{got.map((i) => `${i.label} ${i.have}/${rank.length}`).join("、")}</p>}
+                    {rank.slice(0, 10).map((x, i) => (
+                      <div key={x.reel.id} className="mt-1">
+                        <p className="flex justify-between gap-2 text-[11px]"><span className="truncate">{i + 1}. {x.reel.title || x.reel.videoId}</span><span>{nf(x.views)}</span></p>
+                        <div className="h-2 rounded-full bg-gray-100"><div className="h-2 rounded-full bg-brand-orange" style={{ width: `${(x.views / (rank[0].views || 1)) * 100}%` }} /></div>
+                      </div>
+                    ))}
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+        ))}
+        <p className="text-[11px] text-brand-muted">指標定義不同，FB 與 IG 不可互比：FB 播放不含重播；IG 為瀏覽次數。IG 前3秒留存＝100−略過率（Meta 估計值）。完播率、IG 單支新增追蹤 API 未提供，可手動填。</p>
+      </div>
+
+      <div className={`${box} text-xs font-semibold`}>
+        <div className="flex items-center justify-between gap-2">
+          <h3 className="font-black text-sm">每週摘要</h3>
+          <button className={btn} onClick={() => navigator.clipboard?.writeText(summary).then(() => setCopied(true))}>{copied ? "已複製" : "複製"}</button>
+        </div>
+        <pre className="mt-2 whitespace-pre-wrap font-sans">{summary}</pre>
+      </div>
+
+      {list.slice(0, limit).map((r) => <ReelCard key={r.id} r={r} now={now} act={act} />)}
+      {!list.length && <p className={`${box} text-xs font-semibold text-center`}>{all.length ? "沒有符合篩選的影片。" : "還沒有影片。設定好 Meta 權杖後按「立即同步」。"}</p>}
+      {list.length > limit && <button className={`${btn} w-full`} onClick={() => setLimit(limit + 10)}>顯示更多（剩 {list.length - limit} 支）</button>}
+    </div>
+  );
+}

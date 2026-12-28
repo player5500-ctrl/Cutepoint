@@ -47,19 +47,20 @@ const t = (name, fn) => {
 };
 
 // ---------- 日期（台灣時區）----------
-t("近 7 天 = 7 個日曆日（含今天），不是 8 天", () => {
+t("近 7 天 = 最近 7 個完整日（不含今天），與前 7 個完整日比較", () => {
   const p = resolvePeriod("7d", undefined, new Date("2026-12-16T08:00:00Z")); // 台北 12/16 16:00
-  assert.equal(p.start, "2026-12-10");
-  assert.equal(p.end, "2026-12-16");
+  assert.equal(p.start, "2026-12-09");
+  assert.equal(p.end, "2026-12-15");
   assert.equal(p.days, 7);
-  assert.equal(p.prevStart, "2026-12-03");
-  assert.equal(p.prevEnd, "2026-12-09");
-  assert.equal(p.provisional, true);
+  assert.equal(p.prevStart, "2026-12-02");
+  assert.equal(p.prevEnd, "2026-12-08");
+  assert.equal(p.provisional, false);
 });
 t("近 30 天 = 30 個日曆日", () => {
   const p = resolvePeriod("30d", undefined, new Date("2026-12-16T08:00:00Z"));
   assert.equal(p.days, 30);
-  assert.equal(p.start, "2026-11-17");
+  assert.equal(p.start, "2026-11-16");
+  assert.equal(p.end, "2026-12-15");
 });
 t("台北跨日：UTC 17:00 已是台北隔天", () => {
   assert.equal(taipeiDate(new Date("2026-12-15T17:00:00Z")), "2026-12-16");
@@ -83,7 +84,7 @@ t("補齊趨勢日期；GA4 回傳的日期數另外保留（檢查日期範圍�
   const f = fillTrend(rep, "2026-12-10", "2026-12-12");
   assert.equal(f.rows.length, 3);
   assert.equal(f.gaDays, 1);
-  assert.deepEqual(f.rows[1], { date: "20261211", users: 0, views: 0 });
+  assert.deepEqual(f.rows[1], { date: "20261211", users: null, views: null }); // 缺資料不是 0
 });
 
 // ---------- 比例 ----------

@@ -42,3 +42,32 @@ Register-ScheduledTask -TaskName "Cutepoint週報上傳" -Action (New-ScheduledT
 結果記在 `週報/上傳紀錄.log`。日報（每天 09:40）或週報沒產出新檔時，會重傳舊檔（不重複計算），超過一週會加註提醒。
 
 停用：刪除 Vercel 的 `SOCIAL_UPLOAD_TOKEN` 並 Redeploy。
+
+## 短影音 24H／72H 成效追蹤
+
+### 一次性設定
+1. Meta for Developers 建立「商業」類型應用程式（免費），用 Graph API Explorer 授權萌點粉專，權限：`pages_show_list`、`pages_read_engagement`、`read_insights`、`instagram_basic`、`instagram_manage_insights`。
+2. 換成長效權杖後取得**粉專存取權杖**（Access Token Debugger 確認到期日為「永不」）。
+3. Vercel 環境變數新增 `META_PAGE_TOKEN`（Production 與 Preview，勾 Sensitive），重新部署。權杖不要放進程式、對話或截圖。
+4. 後台「24H／72H 追蹤」按「立即同步」，確認 FB、IG 影片都有出現。
+5. Windows 排程（每 30 分鐘；電腦需開機）：
+```
+$s = "D:\cowork files\projects\03_萌點3D列印官網\Cutepoint\scripts\sync-reels.mjs"
+Register-ScheduledTask -Force -TaskName "Cutepoint短影音快照" -Action (New-ScheduledTaskAction -Execute "node.exe" -Argument "`"$s`"") -Trigger (New-ScheduledTaskTrigger -Once -At (Get-Date) -RepetitionInterval (New-TimeSpan -Minutes 30)) -Settings (New-ScheduledTaskSettingsSet -StartWhenAvailable)
+```
+紀錄在 `週報/同步紀錄.log`。
+
+### 規則與限制
+- 目標時間起 60 分鐘內＝合格；61 分～6 小時＝逾時（保存但不列比較）；超過 6 小時不抓。
+- 快照寫入後不覆蓋；人工更正保留前後值與原因。
+- 完播率、IG 單支新增追蹤：API 未提供，留空（可手動填）。FB 前3秒留存未串接。
+- 清單各平台只取最近 50 則。
+- 資料在 private store `social/reels.json`，每天首次寫入前備份到 `social/backup/`；Preview 使用 `social/preview/`。
+- 還原：把備份檔覆蓋回 `social/reels.json`。功能下架：刪除 `META_PAGE_TOKEN` 與 Windows 排程。
+
+## 2026-12-28 統計口徑
+- 預設「最近 7 個完整日」（不含今天），與前 7 個完整日比較。
+- 經營指標只算正式網域 cutepoint.vercel.app，且排除 /admin；GA4 原始資料不動。
+- 正式詢價＝後端詢價單（含未刪除的測試單）；GA4 詢價事件另列參考。
+- 快照改為 24H／72H／7 天。
+- 分類（鳥生涼言／鳥事四起／3D商品影片／未分類）由文案自動判斷，Reels 卡片「分類」可改。

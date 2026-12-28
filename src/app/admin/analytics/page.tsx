@@ -8,11 +8,13 @@ import UtmBuilder from "@/components/UtmBuilder";
 import PostHelper from "@/components/PostHelper";
 import { BestTime, EpisodePanel, PlatformCompare, SocialImport, SyncStatus, TopPosts, useSocialStore } from "@/components/PostReach";
 import EpisodeRecords from "@/components/EpisodeRecords";
+import ReelTracker from "@/components/ReelTracker";
 import {
   TZ,
   buildHealth,
   buildInsights,
   buildWeeklyReport,
+  coverage,
   followersByPlatform,
     reviewReels,
   fmtRange,
@@ -33,8 +35,8 @@ import {
 } from "@/lib/socialAnalytics";
 
 const RANGE_OPTIONS: { key: RangeKey; label: string }[] = [
-  { key: "7d", label: "近七天" },
-  { key: "30d", label: "近三十天" },
+  { key: "7d", label: "近 7 個完整日" },
+  { key: "30d", label: "近 30 個完整日" },
   { key: "custom", label: "自訂期間" },
   { key: "today", label: "今天" },
 ];
@@ -66,7 +68,7 @@ const eventLabels: { [key: string]: string } = {
   user_engagement: "使用者互動",
 };
 
-const TABS = ["經營總覽", "FB／IG 短影音", "鳥事四起", "數據檢查與改善"] as const;
+const TABS = ["經營總覽", "FB／IG 短影音", "鳥事四起", "數據檢查與改善", "24H／72H／7天"] as const;
 
 const STATUS_TEXT: Record<ApiStatus, string> = {
   ok: "正常",
@@ -390,7 +392,7 @@ function AnalyticsPanel() {
   const changeRange = (r: RangeKey) => {
     if (r === "custom") {
       setRange("custom");
-      if (!custom.start) setCustom({ start: resolvePeriod("7d").start, end: today });
+      if (!custom.start) setCustom({ start: resolvePeriod("7d").start, end: resolvePeriod("7d").end });
       return;
     }
     if (r === range) return;
@@ -491,7 +493,7 @@ function AnalyticsPanel() {
           </div>
         </div>
 
-        <div role="tablist" aria-label="分析後台分頁" className="grid grid-cols-2 sm:grid-cols-4 gap-1 bg-white p-2 rounded-2xl border border-brand-border shadow-sm">
+        <div role="tablist" aria-label="分析後台分頁" className="grid grid-cols-2 sm:grid-cols-5 gap-1 bg-white p-2 rounded-2xl border border-brand-border shadow-sm">
           {TABS.map((t, i) => (
             <button
               key={t}
@@ -506,7 +508,7 @@ function AnalyticsPanel() {
         </div>
 
         {/* 日期選擇 + 數據狀態 */}
-        <div className="space-y-3">
+        <div className="space-y-3" hidden={tab === 4}>
           <div className="bg-white p-2 rounded-2xl border border-brand-border shadow-sm inline-flex flex-wrap gap-1">
             {RANGE_OPTIONS.map((o) => (
               <button
@@ -600,12 +602,20 @@ function AnalyticsPanel() {
                   此期間 GA4 還沒有任何資料（可能是尚在處理或確實沒有流量），以下以「—」表示，不是 0。
                 </div>
               )}
-              <div className="grid grid-cols-2 lg:grid-cols-5 gap-3 sm:gap-4">
+              <div className="grid grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4">
                 <StatCard label="網站使用者" value={v(data.totals.users)} accent="text-blue-600" icon="👥" delta={<Delta cur={data.totals.users} prev={data.prev.users} />} />
                 <StatCard label="網站瀏覽量" value={v(data.totals.pageViews)} accent="text-emerald-600" icon="👀" delta={<Delta cur={data.totals.pageViews} prev={data.prev.pageViews} />} />
-                <StatCard label="不重複試算人數" value={v(data.totals.calc.users)} accent="text-purple-600" icon="🧮" hint="有至少一次試算的使用者；試算總次數在「更多指標」" delta={<Delta cur={data.totals.calc.users} prev={data.prev.calc.users} />} />
+                <StatCard label="不重複試算人數" value={data.totals.calc.events === 0 && data.funnel.calcPageSessions > 0 ? "未取得" : v(data.totals.calc.users)} accent="text-purple-600" icon="🧮" hint="有至少一次試算的使用者；試算總次數在「更多指標」" delta={<Delta cur={data.totals.calc.users} prev={data.prev.calc.users} />} />
                 <StatCard label="LINE 點擊" value={v(data.totals.line.events)} accent="text-green-600" icon="💬" hint="點擊不等於實際詢問" delta={<Delta cur={data.totals.line.events} prev={data.prev.line.events} />} />
-                <StatCard label="正式詢價" value={v(data.totals.inquiry.events)} accent="text-brand-orange" icon="📮" hint="詢價成功送出後才計" delta={<Delta cur={data.totals.inquiry.events} prev={data.prev.inquiry.events} />} />
+                <StatCard
+                  label="正式詢價單"
+                  value={data.backendInquiries === null ? "未取得" : data.backendInquiries.toLocaleString()}
+                  accent="text-brand-orange"
+                  icon="📮"
+                  hint="後端確認成功建立的詢價單（台北日期）"
+                  delta={data.backendInquiries !== null && data.prevBackendInquiries != null ? <Delta cur={data.backendInquiries} prev={data.prevBackendInquiries} /> : "上期無法比較"}
+                />
+                <StatCard label="GA4 詢價事件（參考）" value={v(data.totals.inquiry.events)} accent="text-rose-600" icon="📡" hint="瀏覽器送出的 submit_inquiry 事件，可能被攔截或含測試" delta={<Delta cur={data.totals.inquiry.events} prev={data.prev.inquiry.events} />} />
               </div>
 
               <details className="bg-white rounded-3xl border border-brand-border shadow-sm p-5 sm:p-6">
@@ -622,7 +632,6 @@ function AnalyticsPanel() {
                       hint="同一人改規格會重複計次"
                       delta={data.totals.calc.users ? `平均每人 ${(data.totals.calc.events / data.totals.calc.users).toFixed(1)} 次` : undefined}
                     />
-                    <StatCard label="後端詢價單數" value={data.backendInquiries === null ? "未取得" : data.backendInquiries.toLocaleString()} accent="text-rose-600" icon="🗂️" hint="後端確認成功建立的詢價單（以台北日期計）" />
                   </div>
 
                   <div>
@@ -654,8 +663,9 @@ function AnalyticsPanel() {
           )}
         </Section>
 
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
-          <StatCard label="FB／IG 網站導流" value={data && !noData ? (data.facebook.sessions + data.instagram.sessions).toLocaleString() : "—"} accent="text-indigo-600" icon="🔗" hint="GA4 工作階段" delta={data ? `FB ${data.facebook.sessions}／IG ${data.instagram.sessions}` : undefined} />
+        <div className="grid grid-cols-2 lg:grid-cols-5 gap-3 sm:gap-4">
+          <StatCard label="FB 網站導流" value={data && !noData ? data.facebook.sessions.toLocaleString() : "—"} accent="text-indigo-600" icon="🔗" hint="GA4 工作階段" />
+          <StatCard label="IG 網站導流" value={data && !noData ? data.instagram.sessions.toLocaleString() : "—"} accent="text-indigo-600" icon="🔗" hint="GA4 工作階段" />
           {(["FB", "IG"] as const).map((x) => (
             <StatCard
               key={x}
@@ -677,6 +687,20 @@ function AnalyticsPanel() {
         <div className="bg-white rounded-3xl border border-brand-border shadow-sm p-5 sm:p-6 space-y-2 text-xs font-semibold text-brand-dark">
           <h3 className="text-sm font-extrabold">🏆 近 14 天表現較佳的短影音</h3>
           {review.best.map((x) => <p key={x}>{x}</p>)}
+          <div className="pt-2 space-y-1" aria-label="資料完整性">
+            {(["FB", "IG"] as const).map((x) => {
+              const rows = periodPosts.filter((p) => p.platform === x && p.format === "Reel");
+              const c = coverage(rows);
+              return (
+                <p key={x} className={rows.length && c.every((i) => i.have === rows.length) ? "text-emerald-700" : "text-amber-700"}>
+                  {x} 本期 Reels：{rows.length ? `${rows.length} 支｜有資料 ${c.map((i) => `${i.label} ${i.have}/${rows.length}`).join("、")}` : "尚無已匯入資料"}
+                </p>
+              );
+            })}
+            <p className={data && data.totals.calc.events > 0 ? "text-emerald-700" : "text-amber-700"}>
+              有效試算：{!data || noData ? "未取得" : data.totals.calc.events > 0 ? `已收到（${data.totals.calc.users} 人）` : "本期沒有收到試算事件"}
+            </p>
+          </div>
           <p className="text-[11px] text-brand-muted pt-2">
             資料完整性：GA4 {STATUS_TEXT[apiStatus]}｜貼文資料日期 {social.lastImportDate ?? "尚未匯入"}
             {data?.period.provisional ? "｜今天的數據尚未完整" : ""}
@@ -712,6 +736,10 @@ function AnalyticsPanel() {
           <EpisodePanel a={data} api={social} />
           <EpisodeRecords api={social} />
         </Section>
+        </div>
+
+        <div role="tabpanel" hidden={tab !== 4}>
+          {tab === 4 && <ReelTracker />}
         </div>
 
         <div role="tabpanel" hidden={tab !== 3} className="space-y-6">
@@ -806,9 +834,17 @@ function AnalyticsPanel() {
                   <div className="overflow-x-auto -mx-1 px-1">
                     <div className="flex items-end gap-2 h-40" style={{ minWidth: `${Math.max(data.trend.length * 36, 280)}px` }}>
                       {(() => {
-                        const max = Math.max(...data.trend.map((t) => t.views), 1);
+                        const max = Math.max(...data.trend.map((t) => t.views ?? 0), 1);
                         return data.trend.map((t) => {
                           const prov = data.period.provisional && t.date === today.replace(/-/g, "");
+                          if (t.views === null || t.users === null) {
+                            return (
+                              <div key={t.date} className="flex-1 flex flex-col items-center gap-1 h-full justify-end min-w-[28px]" title={`${formatGaDate(t.date)}：沒有資料`}>
+                                <span className="text-[9px] font-bold text-gray-400">—</span>
+                                <span className="text-[9px] font-bold text-gray-400 whitespace-nowrap">{formatGaDate(t.date)}</span>
+                              </div>
+                            );
+                          }
                           return (
                             <div key={t.date} className="flex-1 flex flex-col items-center gap-1 h-full justify-end min-w-[28px]" title={`${formatGaDate(t.date)}：${t.views.toLocaleString()} 瀏覽 / ${t.users.toLocaleString()} 使用者${prov ? "（暫定）" : ""}`}>
                               <span className="text-[9px] font-bold text-brand-muted">{t.views.toLocaleString()}</span>
@@ -820,7 +856,7 @@ function AnalyticsPanel() {
                       })()}
                     </div>
                   </div>
-                  <p className="text-[10px] text-brand-muted font-semibold mt-3 text-center">柱高＝每日瀏覽量；沒有流量的日子以 0 補齊；* 為今日暫定</p>
+                  <p className="text-[10px] text-brand-muted font-semibold mt-3 text-center">柱高＝每日瀏覽量；— 表示沒有資料（不是 0）；* 為今日暫定</p>
                 </div>
               </div>
             </div>
@@ -858,8 +894,9 @@ function AnalyticsPanel() {
                 <div className="space-y-1">
                   <h4 className="font-black">資料範圍</h4>
                   <p>GA4 資源時區：{data.timeZone ?? "未取得"}（要求 {TZ}）</p>
-                  <p>GA4 回傳日期數：{data.trendGaDays}／預期 {data.period.days}（沒有流量的日子 GA4 不回傳）</p>
-                  <p>進站網域：{data.hosts.length ? data.hosts.map((h) => `${h.host}（${h.sessions}）`).join("、") : "無"}</p>
+                  <p>GA4 回傳日期數：{data.trendGaDays}／預期 {data.period.days}（沒有資料的日子不補 0）</p>
+                  <p>所有網域工作階段（只有正式網域計入指標）：{data.hosts.length ? data.hosts.map((h) => `${h.host}（${h.sessions}）`).join("、") : "未取得"}</p>
+                  <p>已排除 /admin：{data.adminTraffic ? `${data.adminTraffic.views} 次瀏覽／${data.adminTraffic.sessions} 個工作階段` : "未取得"}（原始資料仍在 GA4）</p>
                   <p>GA4 詢價事件 {data.totals.inquiry.events}／後端詢價單 {data.backendInquiries === null ? "未取得" : data.backendInquiries}</p>
                 </div>
               </div>

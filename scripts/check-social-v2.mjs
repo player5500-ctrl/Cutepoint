@@ -77,3 +77,14 @@ t("樣本不足不下判斷", () => {
   assert.ok(r.best.every((x) => x.includes("樣本不足")));
 });
 console.log(process.exitCode ? `有檢查失敗（通過 ${n}）` : `check-social-v2 ${n} 項 PASS`);
+// 分類與完整性（2026-12-28）
+{
+  const eq = (a, b) => assert.deepEqual(a, b);
+  eq(s.categoryOf("鳥生涼言｜今天也很累"), "鳥生涼言");
+  eq(s.categoryOf("鳥事四起 EP13 #3D列印"), "鳥事四起");
+  eq(s.categoryOf("寵物3D公仔開箱"), "3D商品影片");
+  eq(s.categoryOf(undefined), "未分類");
+  eq(s.categoryOf("隨手拍", null, "鳥生涼言"), "鳥生涼言");
+  eq(s.coverage([{ shares: 0, views: 10 }, { shares: null, views: 10 }]).map((x) => x.have), [0, 0, 1, 0]);
+  console.log("check 分類／完整性 PASS");
+}

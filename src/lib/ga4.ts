@@ -10,6 +10,7 @@
 import crypto from "crypto";
 import {
   KEY_EVENTS,
+  PROD_HOST,
   buildChannels,
   buildEpisodes,
   buildSocial,
@@ -44,13 +45,11 @@ function getEnv() {
   return { propertyId, clientEmail, privateKey };
 }
 
-// 若同一個 GA4 資源（Property）底下還有其他網站的資料串流，report 預設會把所有網站的
-// 流量混在一起回傳。這裡一律用 hostName 過濾，只取真正屬於萌點網站的資料。
-// 可用 GA4_HOSTNAME_FILTER_CUTEPOINT 覆寫比對字串（預設比對是否包含 "cutepoint"，
-// 同時涵蓋正式站 cutepoint.vercel.app 與 PR 預覽網址 cutepoint-git-xxx.vercel.app）。
-// 預覽網域是否混入，由「數據檢查」另外偵測並提醒（hosts 報表）。
-function siteHostFilterValue(): string {
-  return process.env.GA4_HOSTNAME_FILTER_CUTEPOINT || "cutepoint";
+// 同一個 GA4 資源底下可能有多個網站／預覽網址：經營指標只取正式網域。
+// GA4_HOSTNAME_FILTER_CUTEPOINT 只在填「完整網域」時覆寫（舊的 "cutepoint" 這類片段會被忽略）。
+function prodHost(): string {
+  const v = process.env.GA4_HOSTNAME_FILTER_CUTEPOINT ?? "";
+  return v.includes(".") ? v : PROD_HOST;
 }
 
 interface Ga4Filter {
@@ -61,20 +60,20 @@ interface Ga4Filter {
   };
   andGroup?: { expressions: Ga4Filter[] };
   orGroup?: { expressions: Ga4Filter[] };
+  notExpression?: Ga4Filter;
 }
 
-function hostFilter(): Ga4Filter {
-  return {
-    filter: {
-      fieldName: "hostName",
-      stringFilter: { matchType: "CONTAINS", value: siteHostFilterValue(), caseSensitive: false },
-    },
-  };
-}
+const hostIsProd = (): Ga4Filter => ({
+  filter: { fieldName: "hostName", stringFilter: { matchType: "EXACT", value: prodHost(), caseSensitive: false } },
+});
+// 後台頁面（/admin 及子頁）
+const adminPage: Ga4Filter = {
+  filter: { fieldName: "pagePath", stringFilter: { matchType: "BEGINS_WITH", value: "/admin", caseSensitive: false } },
+};
 
-// 把「host 一定要過濾」跟「查詢本來就有的篩選條件」用 AND 合併
+// 公開網站：正式網域且不是 /admin。只在查詢時排除，GA4 原始資料不動。
 function withHostFilter(extra?: Ga4Filter): Ga4Filter {
-  return extra ? { andGroup: { expressions: [hostFilter(), extra] } } : hostFilter();
+  return { andGroup: { expressions: [hostIsProd(), { notExpression: adminPage }, ...(extra ? [extra] : [])] } };
 }
 
 const eventIn = (values: string[]): Ga4Filter => ({
@@ -228,7 +227,7 @@ export async function fetchCutepointAnalytics(
     }),
   ]);
 
-  const [socialEventsRep, fbTrendSessionsRep, fbTrendEventsRep, eventsRankRep, productRep, ctaRep, hostsRep] =
+  const [socialEventsRep, fbTrendSessionsRep, fbTrendEventsRep, eventsRankRep, productRep, ctaRep, hostsRep, adminRep] =
     await Promise.all([
       // 社群導入後的關鍵事件（依活動 / 貼文拆分）；sessions = 有此事件的工作階段
       run({
@@ -285,21 +284,26 @@ export async function fetchCutepointAnalytics(
         metrics: [{ name: "sessions" }],
         dimensionFilter: withHostFilter(eventIn(["click_line", "submit_inquiry"])),
       }),
-      // 實際進站的網域（偵測預覽／測試網域是否混入）
+      // 查核用：所有網域（不篩選），看得到哪些被排除
       run({
         dateRanges,
         dimensions: [{ name: "hostName" }],
         metrics: [{ name: "sessions" }],
-        dimensionFilter: hostFilter(),
         orderBys: [{ metric: { metricName: "sessions" }, desc: true }],
         limit: 20,
+      }),
+      // 查核用：正式網域上被排除的 /admin 流量
+      run({
+        dateRanges,
+        metrics: [{ name: "screenPageViews" }, { name: "sessions" }],
+        dimensionFilter: { andGroup: { expressions: [hostIsProd(), adminPage] } },
       }),
     ]);
 
   const totals = buildTotals(totalsRep, evRep);
   const prev = buildTotals(prevTotalsRep, prevEvRep);
   const trend = fillTrend(trendRep, period.start, period.end);
-  const dates = trend.rows.map((t) => t.date);
+  const dates = trend.rows.filter((t) => t.users !== null).map((t) => t.date);
 
   const sessionSum = (rep: Ga4Report) => Number(rep.rows?.[0]?.metricValues?.[0]?.value ?? 0) || 0;
   const evStats = parseEventStats(evRep);
@@ -350,6 +354,10 @@ export async function fetchCutepointAnalytics(
       sessions: Number(r.metricValues?.[0]?.value ?? 0) || 0,
     })),
     backendInquiries,
+    adminTraffic: {
+      views: Number(adminRep.rows?.[0]?.metricValues?.[0]?.value ?? 0) || 0,
+      sessions: Number(adminRep.rows?.[0]?.metricValues?.[1]?.value ?? 0) || 0,
+    },
     fetchedAt: new Date().toISOString(),
   };
 }

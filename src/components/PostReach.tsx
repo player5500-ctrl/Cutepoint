@@ -8,6 +8,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { getAdminKey } from "@/components/AdminGate";
 import {
+  CATEGORIES,
+  categoryOf,
+  type Category,
   MATURE_DAYS,
   WEEKDAY_LABEL,
   FIELD_LABEL,
@@ -455,7 +458,7 @@ export function PlatformCompare({
     { label: "網站導流工作階段", hint: "GA4", cell: (pf) => (ga(pf) ? nf(ga(pf)!.sessions) : "—") },
     { label: "試算（工作階段）", hint: "有試算的工作階段", cell: (pf) => (ga(pf) ? nf(ga(pf)!.calcSessions) : "—") },
     { label: "LINE 點擊（工作階段）", hint: "點擊不等於實際詢問", cell: (pf) => (ga(pf) ? nf(ga(pf)!.lineSessions) : "—") },
-    { label: "正式詢價（工作階段）", hint: "詢價成功送出後才計", cell: (pf) => (ga(pf) ? nf(ga(pf)!.inquirySessions) : "—") },
+    { label: "GA4 詢價事件（工作階段）", hint: "參考值；正式詢價以後端詢價單為準", cell: (pf) => (ga(pf) ? nf(ga(pf)!.inquirySessions) : "—") },
   ];
   return (
     <div className="bg-white rounded-3xl border border-brand-border shadow-sm p-5 sm:p-6 min-w-0">
@@ -507,7 +510,7 @@ const METRICS: { key: MetricKey; label: string }[] = [
   { key: "engagement", label: "互動" },
   { key: "shares", label: "分享" },
   { key: "traffic", label: "網站導流" },
-  { key: "inquiry", label: "詢價" },
+  { key: "inquiry", label: "GA4 詢價" },
 ];
 
 function metricOf(p: LatestPost, k: MetricKey): number | undefined {
@@ -580,10 +583,15 @@ function PostDetail({ p, api }: { p: LatestPost; api: SocialApi }) {
 
 export function TopPosts({ a, api, period }: { a: CutepointAnalytics | null; api: SocialApi; period: Period }) {
   const [metric, setMetric] = useState<MetricKey>("views");
-  const [platform, setPlatform] = useState<"ALL" | Platform>("ALL");
+  const [platform, setPlatform] = useState<Platform>("FB");
+  const [category, setCategory] = useState<Category | "">("");
   const [allTime, setAllTime] = useState(false);
 
-  const base = api.posts.filter((p) => (platform === "ALL" || p.platform === platform) && (allTime || inPeriod(p, period)));
+  const inRange = api.posts.filter((p) => p.platform === platform && (allTime || inPeriod(p, period)));
+  // 不同類型分開排名；未點選時顯示目前貼文最多的類型
+  const count = (c: Category) => inRange.filter((p) => categoryOf(p.title, p.episode) === c).length;
+  const current = category || [...CATEGORIES].sort((a, b) => count(b) - count(a))[0];
+  const base = inRange.filter((p) => categoryOf(p.title, p.episode) === current);
   const top = (metric === "traffic" || metric === "inquiry"
     ? []
     : base
@@ -599,7 +607,7 @@ export function TopPosts({ a, api, period }: { a: CutepointAnalytics | null; api
         ...a.facebook.topContents.map((c) => ({ ...c, pf: "FB" as Platform })),
         ...a.instagram.topContents.map((c) => ({ ...c, pf: "IG" as Platform })),
       ]
-        .filter((c) => platform === "ALL" || c.pf === platform)
+        .filter((c) => c.pf === platform)
         .sort((x, y) => (metric === "inquiry" ? y.inquiries - x.inquiries || y.sessions - x.sessions : y.sessions - x.sessions))
         .slice(0, 5)
     : [];
@@ -623,10 +631,10 @@ export function TopPosts({ a, api, period }: { a: CutepointAnalytics | null; api
         ))}
       </div>
       <div className="flex flex-wrap items-center gap-3 text-[11px] font-semibold text-brand-muted">
-        {(["ALL", "FB", "IG"] as const).map((x) => (
+        {(["FB", "IG"] as const).map((x) => (
           <label key={x} className="flex items-center gap-1">
             <input type="radio" name="top-platform" checked={platform === x} onChange={() => setPlatform(x)} />
-            {x === "ALL" ? "全部" : x}
+            {x}
           </label>
         ))}
         {metric !== "traffic" && metric !== "inquiry" && (
@@ -636,6 +644,17 @@ export function TopPosts({ a, api, period }: { a: CutepointAnalytics | null; api
           </label>
         )}
       </div>
+
+      {metric !== "traffic" && metric !== "inquiry" && (
+        <div className="flex flex-wrap gap-1.5" aria-label="影片分類">
+          {CATEGORIES.map((c) => (
+            <button key={c} type="button" aria-pressed={current === c} onClick={() => setCategory(c)} className={`min-h-[36px] px-3 rounded-full text-[11px] font-bold border ${current === c ? "bg-brand-dark text-white border-brand-dark" : "bg-white text-brand-muted border-brand-border"}`}>
+              {c}（{count(c)}）
+            </button>
+          ))}
+          {count("未分類") > 0 && <p className="w-full text-[10px] font-semibold text-brand-muted">未分類＝CSV 沒有文案欄或文案沒有系列名稱。</p>}
+        </div>
+      )}
 
       {metric === "traffic" || metric === "inquiry" ? (
         gaRows.length === 0 ? (
@@ -659,7 +678,7 @@ export function TopPosts({ a, api, period }: { a: CutepointAnalytics | null; api
         )
       ) : top.length === 0 ? (
         <p className="text-xs text-gray-400 font-semibold py-4 text-center">
-          {api.posts.length ? (allTime ? `沒有提供「${METRICS.find((m) => m.key === metric)!.label}」的貼文` : "本期沒有貼文；可勾選「不限本期」") : "尚未匯入貼文資料"}
+          {base.length ? `這 ${base.length} 則貼文沒有提供「${METRICS.find((m) => m.key === metric)!.label}」` : api.posts.length ? (allTime ? `沒有提供「${METRICS.find((m) => m.key === metric)!.label}」的貼文` : "本期沒有貼文；可勾選「不限本期」") : "尚未匯入貼文資料"}
         </p>
       ) : (
         <ol className="text-xs">
