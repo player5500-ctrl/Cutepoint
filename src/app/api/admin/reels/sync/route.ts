@@ -30,7 +30,7 @@ export async function POST(request: Request) {
     const errors = listErrors.map((e) => `${e.platform} 清單：${e.message}`);
     const planned = await loadReels();
     const now = new Date();
-    const all = forced || !planned.lastSync || now.getTime() - Date.parse(planned.lastSync.at) > 86400_000;
+    const all = forced || !planned.lastSync || now.getTime() - Date.parse(planned.lastSync.at) > 20 * 3600_000; // 每天一次的排程每次都做完整更新
     const hasNew = videos.some((v) => !planned.reels[`${v.platform}:${v.videoId}`]);
     for (const v of videos) upsertVideo(planned, v);
     // 兩個平台都因權杖／限流／網路讀不到時，只試到期的快照，不做整批更新

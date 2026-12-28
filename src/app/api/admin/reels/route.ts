@@ -66,7 +66,7 @@ export async function POST(request: Request) {
       } else if (body.action === "manual") {
         const metrics = parseMetrics(body.metrics);
         if (metrics.views === null) throw new Error("請至少填播放量");
-        if (!dueWindows(r, now).length) throw new Error("現在不在可擷取時間內（目標時間起 6 小時內，且尚無快照）");
+        if (!dueWindows(r, now).length) throw new Error("現在不在可擷取時間內（滿時點後 36 小時內，且尚無快照）");
         applyCapture(r, metrics, now, "manual");
       } else if (body.action === "correct" && Object.hasOwn(WINDOWS, body.window)) {
         correct(r, body.window as Win, parseMetrics(body.metrics), String(body.note ?? ""), now);

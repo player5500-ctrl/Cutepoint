@@ -29,11 +29,18 @@ t("重複同步不重複", () => {
   assert.equal(Object.keys(s.reels).length, 1);
   assert.equal(s.reels["IG:1"].snapshots.h24.metrics.views, 100);
 });
-t("60 分內合格，超過標示逾時且不排名", () => {
-  const a = make(); R.applyCapture(a, m(1), at(25), "meta_api"); assert.equal(a.snapshots.h24.qualified, true);
-  const b = make(); R.applyCapture(b, m(1), new Date(at(25).getTime() + 1000), "meta_api"); assert.equal(b.snapshots.h24.qualified, false);
-  assert.equal(R.statusOf(b, "h24", at(26)), "late");
-  assert.equal(R.ranking([b], "IG", "h24").length, 0);
+t("每天抓一次：滿時點後 36 小時內第一次抓到的算數，記下實際時數；超過不補", () => {
+  const a = make(); R.applyCapture(a, m(5), at(47), "meta_api");
+  assert.equal(a.snapshots.h24.qualified, true); assert.equal(R.actualHours(a, "h24"), 47);
+  assert.equal(a.snapshots.h24.capturedAt, at(47).toISOString());
+  assert.equal(R.ranking([a], "IG", "h24").length, 1);
+  R.applyCapture(a, m(9), at(59), "meta_api"); assert.equal(a.snapshots.h24.metrics.views, 5); // 不覆蓋
+  const b = make(); R.applyCapture(b, m(1), at(60.1), "meta_api");
+  assert.equal(b.snapshots.h24, undefined); assert.equal(R.statusOf(b, "h24", at(60.1)), "missing");
+  const c = make(); R.applyCapture(c, m(1), at(23.9), "meta_api"); assert.equal(c.snapshots.h24, undefined); // 未滿不抓
+  // 舊資料中標為逾時的快照仍不列入排行
+  const d = make(); R.applyCapture(d, m(1), at(25), "meta_api"); d.snapshots.h24.qualified = false;
+  assert.equal(R.statusOf(d, "h24", at(26)), "late"); assert.equal(R.ranking([d], "IG", "h24").length, 0);
 });
 t("舊影片不回填", () => {
   const r = make();

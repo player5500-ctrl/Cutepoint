@@ -4,7 +4,7 @@
 import { useEffect, useState } from "react";
 import { getAdminKey } from "@/components/AdminGate";
 import {
-  dueWindows, growth, METRICS, MIN_SAMPLE, qualified, ranking, statusOf, STATUS_LABEL, taipeiDay, targetAt, WIN_LABEL, weeklySummary,
+  actualHours, dueWindows, growth, METRICS, MIN_SAMPLE, qualified, ranking, statusOf, STATUS_LABEL, taipeiDay, targetAt, WIN_LABEL, weeklySummary,
   type Metrics, type Platform, type Reel, type ReelStore, type Status, type Tags, type Win,
 } from "@/lib/reels";
 import { CATEGORIES, categoryOf, coverage, rate } from "@/lib/socialAnalytics";
@@ -104,7 +104,7 @@ function ReelCard({ r, now, act }: { r: Reel; now: Date; act: (body: object) => 
               <p className="text-[11px] text-brand-muted mt-1">目標 {tw(targetAt(r, w))}</p>
               {snap && (
                 <p className="text-[11px] text-brand-muted">
-                  實際 {tw(snap.capturedAt)}（+{snap.offsetMin} 分，{snap.source === "manual" ? "手動" : "Meta API"}）
+                  實際 {tw(snap.capturedAt)}（發布後 {actualHours(r, w)} 小時，{snap.source === "manual" ? "手動" : "Meta API"}）
                   <button className="underline ml-1" onClick={() => setEdit(w)}>更正</button>
                 </p>
               )}
@@ -128,7 +128,7 @@ function ReelCard({ r, now, act }: { r: Reel; now: Date; act: (body: object) => 
           </tbody>
         </table>
       </div>
-      <p className="text-[11px]">24H→72H 增量 {nf(g.inc)}｜成長率 {g.rate === null ? "—" : `${g.rate}%`}{g.inc === null && "（需兩個合格快照）"}</p>
+      <p className="text-[11px]">24H→72H 增量 {nf(g.inc)}｜成長率 {g.rate === null ? "—" : `${g.rate}%`}{g.inc === null && "（需兩個快照）"}</p>
       {!!r.audit.length && (
         <details className="text-[11px]"><summary className="cursor-pointer">更正紀錄 {r.audit.length} 筆</summary>
           {r.audit.map((a, i) => <p key={i}>{tw(a.at)} {WIN_LABEL[a.window]} 播放 {nf(a.before.views)} → {nf(a.after.views)}：{a.note}</p>)}
@@ -289,7 +289,7 @@ export default function ReelTracker() {
         )}
         {!!due.length && <p role="alert" className="text-blue-800">⏰ 有 {due.length} 個快照到期：{due.slice(0, 5).join("、")}</p>}
         {error && <p role="alert" className="text-red-700">{error}</p>}
-        <p className="text-[11px] text-brand-muted">目標時間後 1 小時內算合格；逾時不列入比較。上線前發布的影片沒有當時的快照，不會回填。時間為台北時間。</p>
+        <p className="text-[11px] text-brand-muted">每天抓一次：滿 24 小時／72 小時／7 天後第一次抓到的數字就是該時點快照，並標示實際是發布後第幾小時；超過 36 小時沒抓到就不補。時間為台北時間。</p>
       </div>
 
       <div className={`${box} grid grid-cols-2 sm:grid-cols-5 gap-2 font-semibold`}>
@@ -322,12 +322,12 @@ export default function ReelTracker() {
                 const got = coverage(rank.map((x) => qualified(x.reel, win)!));
                 return (
                   <div key={p} className="min-w-0">
-                    <p className="font-black">{p}（合格 {rank.length} 支，缺資料或逾時 {group.length - rank.length} 支）</p>
+                    <p className="font-black">{p}（有快照 {rank.length} 支，缺資料 {group.length - rank.length} 支）</p>
                     {rank.length < MIN_SAMPLE && <p className="text-[11px] text-amber-700">樣本不足（少於 {MIN_SAMPLE} 支），不下結論。</p>}
                     {!!rank.length && <p className={`text-[11px] ${got.every((i) => i.have === rank.length) ? "text-emerald-700" : "text-amber-700"}`}>有資料：{got.map((i) => `${i.label} ${i.have}/${rank.length}`).join("、")}</p>}
                     {rank.slice(0, 10).map((x, i) => (
                       <div key={x.reel.id} className="mt-1">
-                        <p className="flex justify-between gap-2 text-[11px]"><span className="truncate">{i + 1}. {x.reel.title || x.reel.videoId}</span><span>{nf(x.views)}</span></p>
+                        <p className="flex justify-between gap-2 text-[11px]"><span className="truncate">{i + 1}. {x.reel.title || x.reel.videoId}</span><span className="shrink-0">{nf(x.views)}<span className="text-brand-muted">（{actualHours(x.reel, win)} 小時）</span></span></p>
                         <div className="h-2 rounded-full bg-gray-100"><div className="h-2 rounded-full bg-brand-orange" style={{ width: `${(x.views / (rank[0].views || 1)) * 100}%` }} /></div>
                       </div>
                     ))}
@@ -337,7 +337,7 @@ export default function ReelTracker() {
             </div>
           </section>
         ))}
-        <p className="text-[11px] text-brand-muted">指標定義不同，FB 與 IG 不可互比：FB 播放不含重播；IG 為瀏覽次數。IG 前3秒留存＝100−略過率（Meta 估計值）。FB 完播率＝留存曲線最後一點（Meta 估計）；IG 完播率與單支新增追蹤 Meta 不提供，可手動填。</p>
+        <p className="text-[11px] text-brand-muted">括號內是快照實際的發布後時數，各支不同，差距大時比較僅供參考。指標定義不同，FB 與 IG 不可互比：FB 播放不含重播；IG 為瀏覽次數。IG 前3秒留存＝100−略過率（Meta 估計值）。FB 完播率＝留存曲線最後一點（Meta 估計）；IG 完播率與單支新增追蹤 Meta 不提供，可手動填。</p>
       </div>
 
       <div className={`${box} text-xs font-semibold`}>

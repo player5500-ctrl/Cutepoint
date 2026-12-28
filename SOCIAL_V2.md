@@ -50,15 +50,15 @@ Register-ScheduledTask -TaskName "Cutepoint週報上傳" -Action (New-ScheduledT
 2. 換成長效權杖後取得**粉專存取權杖**（Access Token Debugger 確認到期日為「永不」）。
 3. Vercel 環境變數新增 `META_PAGE_ACCESS_TOKEN`（勾 Sensitive；舊名 `META_PAGE_TOKEN` 仍可用），另可設 `META_PAGE_ID`、`META_IG_USER_ID`（純數字；沒設會自動查），**設定後要重新部署才生效**。權杖不要放進程式、對話或截圖。
 4. 後台「24H／72H 追蹤」按「立即同步」，確認 FB、IG 影片都有出現。
-5. Windows 排程（每 30 分鐘；電腦需開機）：
+5. Windows 排程（每天 12:00；當時電腦沒開，開機後補跑）：
 ```
 $s = "D:\cowork files\projects\03_萌點3D列印官網\Cutepoint\scripts\sync-reels.mjs"
-Register-ScheduledTask -Force -TaskName "Cutepoint短影音快照" -Action (New-ScheduledTaskAction -Execute "node.exe" -Argument "`"$s`"") -Trigger (New-ScheduledTaskTrigger -Once -At (Get-Date) -RepetitionInterval (New-TimeSpan -Minutes 30)) -Settings (New-ScheduledTaskSettingsSet -StartWhenAvailable)
+Register-ScheduledTask -Force -TaskName "Cutepoint短影音快照" -Action (New-ScheduledTaskAction -Execute "node.exe" -Argument "`"$s`"") -Trigger (New-ScheduledTaskTrigger -Daily -At 12:00) -Settings (New-ScheduledTaskSettingsSet -StartWhenAvailable)
 ```
 紀錄在 `週報/同步紀錄.log`。
 
 ### 規則與限制
-- 目標時間起 60 分鐘內＝合格；61 分～6 小時＝逾時（保存但不列比較）；超過 6 小時不抓。
+- 2026-12-28 起每天抓一次：滿 24 小時／72 小時／7 天後第一次抓到的數字就是該時點快照，並標示實際是發布後第幾小時（24H 快照實際約 24～48 小時）；超過 36 小時沒抓到就不補。
 - 快照寫入後不覆蓋；人工更正保留前後值與原因。
 - FB 完播率取自留存曲線最後一點；IG 完播率與單支新增追蹤 Meta 不提供，留空（可手動填）。FB 前3秒留存未串接。
 - 「測試連線」只讀不寫：顯示 FB／IG 是否連得上、權杖到期日、缺少的權限、Meta 實際提供的指標。權杖失效時頁面上方會出現紅色提醒。

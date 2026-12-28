@@ -1,4 +1,4 @@
-// 每 30 分鐘由 Windows 工作排程器呼叫：抓到期的 24H／72H 快照。金鑰同 upload-weekly.mjs。
+// 每天 12:00 由 Windows 工作排程器呼叫：抓到期的 24H／72H／7天 快照。金鑰同 upload-weekly.mjs。
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";

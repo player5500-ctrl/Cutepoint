@@ -3,8 +3,10 @@ export type Platform = "FB" | "IG";
 export type Win = "h24" | "h72" | "d7";
 export const WINDOWS: Record<Win, number> = { h24: 24, h72: 72, d7: 168 };
 export const WIN_LABEL: Record<Win, string> = { h24: "24H", h72: "72H", d7: "7天" };
-export const ON_TIME_MIN = 60; // 目標時間後 60 分鐘內才算合格
-export const LATE_LIMIT_MIN = 360; // 超過 6 小時就不再抓，避免用累計值冒充歷史快照
+// 2026-12-28 放寬（使用者決定，配合每天 12:00 抓一次）：滿時點後「第一次抓到」的數字就是該時點快照，
+// 並保留實際擷取時間；超過 36 小時沒抓到就不補，避免用累計值冒充歷史快照。
+export const LATE_LIMIT_MIN = 36 * 60;
+export const ON_TIME_MIN = LATE_LIMIT_MIN; // 期限內抓到的都列入比較（舊資料中 qualified=false 的仍不列入）
 
 export const METRICS = [
   ["views", "播放量"],
@@ -104,7 +106,6 @@ export function applyCapture(r: Reel, metrics: Metrics, now: Date, source: Snaps
   const made = dueWindows(r, now);
   for (const w of made) {
     const m = offsetMin(r, w, now);
-    // 合格判斷用毫秒，避免 60 分 59 秒被算成 60 分
     const qualified = now.getTime() - Date.parse(targetAt(r, w)) <= ON_TIME_MIN * 60_000;
     r.snapshots[w] = { targetAt: targetAt(r, w), capturedAt: now.toISOString(), source, offsetMin: m, qualified, metrics: { ...metrics } };
     delete r.errors[w];
@@ -126,7 +127,7 @@ export function correct(r: Reel, w: Win, metrics: Metrics, note: string, now: Da
 }
 
 export type Status = "ok" | "late" | "pending" | "due" | "failed" | "missing";
-export const STATUS_LABEL: Record<Status, string> = { ok: "同步成功", late: "逾時（不列比較）", pending: "待收集", due: "到期可收集", failed: "失敗（會重試）", missing: "歷史資料缺失" };
+export const STATUS_LABEL: Record<Status, string> = { ok: "同步成功", late: "逾時（不列比較）", pending: "待收集", due: "到期可收集", failed: "失敗（會重試）", missing: "沒抓到（不補）" };
 
 export function statusOf(r: Reel, w: Win, now: Date): Status {
   const s = r.snapshots[w];
@@ -137,7 +138,10 @@ export function statusOf(r: Reel, w: Win, now: Date): Status {
   return r.errors[w] ? "failed" : "due";
 }
 
-// ---------- 比較（只用合格快照、同平台、同觀察期） ----------
+// 快照實際是發布後第幾小時抓的
+export const actualHours = (r: Reel, w: Win) => (r.snapshots[w] ? Math.round((Date.parse(r.snapshots[w]!.capturedAt) - Date.parse(r.publishedAt)) / 360_000) / 10 : null);
+
+// ---------- 比較（只用期限內抓到的快照、同平台、同觀察期） ----------
 export const qualified = (r: Reel, w: Win) => (r.snapshots[w]?.qualified ? r.snapshots[w]!.metrics : null);
 export const MIN_SAMPLE = 3;
 
@@ -175,10 +179,10 @@ export function weeklySummary(reels: Reel[], now: Date): string {
     lines.push(`【${p}】發布 ${week.length} 支`);
     for (const w of Object.keys(WINDOWS) as Win[]) {
       const rank = ranking(week, p, w);
-      if (!rank.length) lines.push(`${WIN_LABEL[w]}：沒有合格快照`);
+      if (!rank.length) lines.push(`${WIN_LABEL[w]}：沒有快照`);
       else
         lines.push(
-          `${WIN_LABEL[w]}：合格 ${rank.length} 支，播放中位數 ${median(rank.map((x) => x.views))}，最高 ${rank[0].views}（${rank[0].reel.title.slice(0, 20) || rank[0].reel.videoId}）${rank.length < MIN_SAMPLE ? "｜樣本不足，僅供參考" : ""}`,
+          `${WIN_LABEL[w]}：有快照 ${rank.length} 支，播放中位數 ${median(rank.map((x) => x.views))}，最高 ${rank[0].views}（${rank[0].reel.title.slice(0, 20) || rank[0].reel.videoId}）${rank.length < MIN_SAMPLE ? "｜樣本不足，僅供參考" : ""}`,
         );
     }
   }
