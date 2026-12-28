@@ -22,6 +22,15 @@ const TONE: Record<Status, string> = {
 };
 const TRAFFIC = { unknown: "未標示", organic: "自然", paid: "付費" };
 const outroLabel = (s: number | null) => (s === null ? "" : `${s} 秒`);
+interface PlatformCheck { ok: boolean; name?: string; reels?: number; metrics?: string[]; unsupported?: string[]; kind?: string; message?: string }
+interface MetaCheck {
+  at: string;
+  env: { token: boolean; legacyTokenName: boolean; pageId: boolean; igUserId: boolean };
+  token: { ok: boolean; expiresAt: string | null; dataAccessExpiresAt: string | null; scopes: string[] | null; missingScopes: string[]; kind?: string; message?: string };
+  fb: PlatformCheck;
+  ig: PlatformCheck;
+}
+const daysLeft = (iso: string) => Math.floor((Date.parse(iso) - Date.now()) / 86400_000);
 const emptyFilters = { platform: "", from: "", to: "", category: "", plot: "", tool: "", opening: "", outro: "", traffic: "" };
 
 async function call(path: string, body?: unknown) {
@@ -37,7 +46,7 @@ async function call(path: string, body?: unknown) {
 }
 
 function MetricForm({ initial, noteRequired, onSave, onCancel }: { initial?: Metrics; noteRequired: boolean; onSave: (m: Record<string, string>, note: string) => void; onCancel: () => void }) {
-  const [v, setV] = useState<Record<string, string>>(() => Object.fromEntries(METRICS.map(([k]) => [k, initial?.[k] === null || !initial ? "" : String(initial[k])])));
+  const [v, setV] = useState<Record<string, string>>(() => Object.fromEntries(METRICS.map(([k]) => [k, initial?.[k] == null ? "" : String(initial[k])])));
   const [note, setNote] = useState("");
   return (
     <form className="mt-2 space-y-2" onSubmit={(e) => { e.preventDefault(); onSave(v, note); }}>
@@ -172,12 +181,23 @@ export default function ReelTracker() {
   const [win, setWin] = useState<Win>("h24");
   const [limit, setLimit] = useState(10);
   const [copied, setCopied] = useState(false);
+  const [check, setCheck] = useState<MetaCheck | null>(null);
+  const [checking, setChecking] = useState(false);
+
+  // 連線檢查：只讀 Meta，不寫入資料
+  const runCheck = () => {
+    setChecking(true);
+    return call("/api/admin/reels/check")
+      .then((j) => setCheck(j))
+      .catch((e) => setError(`連線檢查失敗：${e.message}`))
+      .finally(() => setChecking(false));
+  };
 
   const load = () =>
     call("/api/admin/reels")
       .then((j) => { setStore(j.store); setReady(j.metaReady); setNow(new Date()); })
       .catch((e) => setError(e.message));
-  useEffect(() => { load(); }, []);
+  useEffect(() => { load(); runCheck(); }, []);
 
   const sync = async () => {
     setBusy(true);
@@ -185,6 +205,7 @@ export default function ReelTracker() {
     try { await call("/api/admin/reels/sync?all=1", {}); } catch (e) { setError((e as Error).message); }
     await load();
     setBusy(false);
+    runCheck();
   };
   const act = async (body: object) => {
     setError("");
@@ -225,6 +246,7 @@ export default function ReelTracker() {
           </p>
           <div className="flex gap-2">
             <button className={btn} disabled={busy || !ready} onClick={sync}>{busy ? "同步中…" : "立即同步／重試"}</button>
+            <button className={btn} disabled={checking} onClick={runCheck}>{checking ? "檢查中…" : "測試連線"}</button>
             <button className={btn} onClick={() => {
               const url = URL.createObjectURL(new Blob([JSON.stringify(store, null, 2)], { type: "application/json" }));
               const a = document.createElement("a");
@@ -233,7 +255,38 @@ export default function ReelTracker() {
             }}>下載備份</button>
           </div>
         </div>
-        {!ready && <p className="text-amber-700">尚未設定 Meta 權杖（META_PAGE_TOKEN），目前無法自動抓資料。</p>}
+        {!ready && <p role="alert" className="text-amber-700">尚未設定 Meta 權杖，目前無法自動抓資料。請在 Vercel 設定後重新部署。</p>}
+        {(store.lastSync?.kind === "token" || check?.token.kind === "token") && (
+          <p role="alert" className="rounded-xl bg-red-50 border border-red-200 text-red-700 p-2 font-black">⛔ Meta 權杖已失效或過期：快照無法自動擷取。請重新產生權杖、更新 Vercel 環境變數並重新部署。</p>
+        )}
+        {check && (
+          <div className="rounded-xl border border-brand-border p-2 space-y-1" aria-label="Meta 連線狀態">
+            <p className="font-black">連線狀態（{tw(check.at)} 檢查）</p>
+            {([["Facebook", check.fb], ["Instagram", check.ig]] as const).map(([name, p]) => (
+              <p key={name} className={p.ok ? "text-emerald-700" : "text-red-700"}>
+                {p.ok ? "✓" : "✗"} {name}：{p.ok ? `已連線${p.name ? `（${p.name}）` : ""}，讀到 ${p.reels ?? 0} 支短影音` : p.message || "尚未檢查"}
+              </p>
+            ))}
+            <p className={check.token.ok ? "text-emerald-700" : "text-red-700"}>
+              {check.token.ok ? "✓" : "✗"} 權杖：{check.token.ok ? "有效" : check.token.message || "無法確認"}
+              {check.token.expiresAt && `｜到期：${check.token.expiresAt === "never" ? "不會過期" : `${tw(check.token.expiresAt)}（剩 ${daysLeft(check.token.expiresAt)} 天）`}`}
+              {check.token.ok && !check.token.expiresAt && "｜到期日未取得"}
+            </p>
+            {check.token.expiresAt && check.token.expiresAt !== "never" && daysLeft(check.token.expiresAt) <= 7 && (
+              <p role="alert" className="text-amber-700 font-black">⚠ 權杖 7 天內到期，請先換發。</p>
+            )}
+            {check.token.dataAccessExpiresAt && daysLeft(check.token.dataAccessExpiresAt) <= 14 && (
+              <p role="alert" className="text-amber-700">⚠ 資料存取授權將在 {tw(check.token.dataAccessExpiresAt)} 到期，需重新授權。</p>
+            )}
+            {!!check.token.missingScopes.length && <p className="text-amber-700">權杖缺少權限：{check.token.missingScopes.join("、")}</p>}
+            <details className="text-[11px] text-brand-muted">
+              <summary className="cursor-pointer">Meta 實際提供的指標</summary>
+              <p>FB：{check.fb.metrics?.join("、") || "未取得"}</p>
+              <p>IG：{check.ig.metrics?.join("、") || "未取得"}{check.ig.unsupported?.length ? `｜不支援：${check.ig.unsupported.join("、")}` : ""}</p>
+              <p>設定：權杖 {check.env.token ? "✓" : "✗"}{check.env.legacyTokenName ? "（舊名稱）" : ""}｜粉專 ID {check.env.pageId ? "✓" : "自動查詢"}｜IG 帳號 ID {check.env.igUserId ? "✓" : "自動查詢"}</p>
+            </details>
+          </div>
+        )}
         {!!due.length && <p role="alert" className="text-blue-800">⏰ 有 {due.length} 個快照到期：{due.slice(0, 5).join("、")}</p>}
         {error && <p role="alert" className="text-red-700">{error}</p>}
         <p className="text-[11px] text-brand-muted">目標時間後 1 小時內算合格；逾時不列入比較。上線前發布的影片沒有當時的快照，不會回填。時間為台北時間。</p>
@@ -284,7 +337,7 @@ export default function ReelTracker() {
             </div>
           </section>
         ))}
-        <p className="text-[11px] text-brand-muted">指標定義不同，FB 與 IG 不可互比：FB 播放不含重播；IG 為瀏覽次數。IG 前3秒留存＝100−略過率（Meta 估計值）。完播率、IG 單支新增追蹤 API 未提供，可手動填。</p>
+        <p className="text-[11px] text-brand-muted">指標定義不同，FB 與 IG 不可互比：FB 播放不含重播；IG 為瀏覽次數。IG 前3秒留存＝100−略過率（Meta 估計值）。FB 完播率＝留存曲線最後一點（Meta 估計）；IG 完播率與單支新增追蹤 Meta 不提供，可手動填。</p>
       </div>
 
       <div className={`${box} text-xs font-semibold`}>

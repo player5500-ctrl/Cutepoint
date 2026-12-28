@@ -84,4 +84,26 @@ t("7 天快照獨立儲存", () => {
   assert.equal(r.snapshots.h24.metrics.views, 100);
   assert.equal(r.snapshots.h72, undefined);
 });
+t("Meta 回應解析：缺的指標是 null，不是 0", () => {
+  const ig = R.parseIg({ views: 90, shares: 0, ig_reels_avg_watch_time: 4321, reels_skip_rate: 40 });
+  assert.equal(ig.views, 90); assert.equal(ig.shares, 0); assert.equal(ig.reach, null);
+  assert.equal(ig.avgWatchSec, 4.3); assert.equal(ig.retention3s, 60);
+  assert.equal(ig.completionRate, null); assert.equal(ig.newFollowers, null); assert.equal(ig.totalWatchSec, null);
+  const fb = R.parseFb({ blue_reels_play_count: 200, post_video_view_time: 65000, post_video_social_actions: { COMMENT: 2 }, post_video_followers: 1 });
+  assert.equal(fb.views, 200); assert.equal(fb.totalWatchSec, 65); assert.equal(fb.comments, 2); assert.equal(fb.shares, null);
+  assert.equal(fb.reach, null); assert.equal(fb.likes, null); assert.equal(fb.completionRate, null); assert.equal(fb.newFollowers, 1);
+  assert.equal(R.parseFb({}).views, null);
+});
+t("FB 完播率只在留存曲線格式正確時才算", () => {
+  assert.equal(R.completionFromGraph({ 0: 1, 1: 0.8, 2: 0.5, 3: 0.25 }), 25);
+  assert.equal(R.completionFromGraph({ 0: 100, 1: 80, 2: 31.26 }), 31.3);
+  for (const bad of [null, "x", [], {}, { 0: 1, 1: 0.5 }, { a: 1, b: 2, c: 3 }, { 0: 500, 1: 300, 2: 120 }, { 0: 0, 1: 0, 2: 0 }]) assert.equal(R.completionFromGraph(bad), null);
+});
+t("Meta 錯誤分類", () => {
+  assert.equal(R.classify(190), "token");
+  assert.equal(R.classify(10), "permission"); assert.equal(R.classify(200), "permission");
+  assert.equal(R.classify(4), "rate"); assert.equal(R.classify(80001), "rate");
+  assert.equal(R.classify(100, 33), "notfound"); assert.equal(R.classify(100), "unsupported");
+  assert.equal(R.classify(1), "other");
+});
 console.log(process.exitCode ? `有檢查失敗（通過 ${n}）` : `check-reels ${n} 項 PASS`);

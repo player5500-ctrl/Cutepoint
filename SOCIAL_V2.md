@@ -48,7 +48,7 @@ Register-ScheduledTask -TaskName "Cutepoint週報上傳" -Action (New-ScheduledT
 ### 一次性設定
 1. Meta for Developers 建立「商業」類型應用程式（免費），用 Graph API Explorer 授權萌點粉專，權限：`pages_show_list`、`pages_read_engagement`、`read_insights`、`instagram_basic`、`instagram_manage_insights`。
 2. 換成長效權杖後取得**粉專存取權杖**（Access Token Debugger 確認到期日為「永不」）。
-3. Vercel 環境變數新增 `META_PAGE_TOKEN`（Production 與 Preview，勾 Sensitive），重新部署。權杖不要放進程式、對話或截圖。
+3. Vercel 環境變數新增 `META_PAGE_ACCESS_TOKEN`（勾 Sensitive；舊名 `META_PAGE_TOKEN` 仍可用），另可設 `META_PAGE_ID`、`META_IG_USER_ID`（純數字；沒設會自動查），**設定後要重新部署才生效**。權杖不要放進程式、對話或截圖。
 4. 後台「24H／72H 追蹤」按「立即同步」，確認 FB、IG 影片都有出現。
 5. Windows 排程（每 30 分鐘；電腦需開機）：
 ```
@@ -60,10 +60,11 @@ Register-ScheduledTask -Force -TaskName "Cutepoint短影音快照" -Action (New-
 ### 規則與限制
 - 目標時間起 60 分鐘內＝合格；61 分～6 小時＝逾時（保存但不列比較）；超過 6 小時不抓。
 - 快照寫入後不覆蓋；人工更正保留前後值與原因。
-- 完播率、IG 單支新增追蹤：API 未提供，留空（可手動填）。FB 前3秒留存未串接。
+- FB 完播率取自留存曲線最後一點；IG 完播率與單支新增追蹤 Meta 不提供，留空（可手動填）。FB 前3秒留存未串接。
+- 「測試連線」只讀不寫：顯示 FB／IG 是否連得上、權杖到期日、缺少的權限、Meta 實際提供的指標。權杖失效時頁面上方會出現紅色提醒。
 - 清單各平台只取最近 50 則。
 - 資料在 private store `social/reels.json`，每天首次寫入前備份到 `social/backup/`；Preview 使用 `social/preview/`。
-- 還原：把備份檔覆蓋回 `social/reels.json`。功能下架：刪除 `META_PAGE_TOKEN` 與 Windows 排程。
+- 還原：把備份檔覆蓋回 `social/reels.json`。功能下架：刪除 `META_PAGE_ACCESS_TOKEN` 與 Windows 排程。
 
 ## 2026-12-28 統計口徑
 - 預設「最近 7 個完整日」（不含今天），與前 7 個完整日比較。

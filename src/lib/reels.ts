@@ -13,6 +13,7 @@ export const METRICS = [
   ["comments", "留言"],
   ["shares", "分享"],
   ["avgWatchSec", "平均觀看秒數"],
+  ["totalWatchSec", "總觀看秒數"],
   ["retention3s", "前3秒留存%"],
   ["completionRate", "完播率%"],
   ["newFollowers", "新增追蹤"],
@@ -57,7 +58,8 @@ export interface Reel {
 
 export interface ReelStore {
   reels: Record<string, Reel>;
-  lastSync: { at: string; ok: boolean; message: string } | null;
+  // kind：失敗原因分類（token＝權杖失效）；platforms：各平台清單是否讀得到
+  lastSync: { at: string; ok: boolean; message: string; kind?: string; platforms?: Partial<Record<Platform, { ok: boolean; message: string }>> } | null;
 }
 export const emptyReelStore = (): ReelStore => ({ reels: {}, lastSync: null });
 
@@ -182,4 +184,72 @@ export function weeklySummary(reels: Reel[], now: Date): string {
   }
   lines.push("FB 與 IG 的播放量定義不同，不可互相比較或相加。");
   return lines.join("\n");
+}
+
+// ---------- Meta 回應解析（純函式；呼叫 API 的部分在 metaReels.ts） ----------
+export type ErrKind = "token" | "permission" | "rate" | "unsupported" | "notfound" | "network" | "other";
+
+// Meta 錯誤碼 → 原因分類
+export function classify(code: unknown, subcode: unknown): ErrKind {
+  const c = Number(code);
+  if (c === 190 || c === 102 || c === 2500) return "token";
+  if (c === 100 && Number(subcode) === 33) return "notfound";
+  if (c === 803) return "notfound";
+  if (c === 100) return "unsupported";
+  if (c === 10 || c === 3 || (c >= 200 && c <= 299)) return "permission";
+  if (c === 4 || c === 17 || c === 32 || c === 613 || (c >= 80000 && c <= 80014)) return "rate";
+  return "other";
+}
+
+
+export const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : null);
+const sum = (o: unknown) => (o && typeof o === "object" ? Object.values(o).reduce<number>((a, v) => a + (num(v) ?? 0), 0) : null);
+const sec = (ms: number | null) => (ms === null ? null : Math.round(ms / 100) / 10);
+
+
+export function parseIg(v: Record<string, unknown>): Metrics {
+  const skip = num(v.reels_skip_rate);
+  return {
+    ...emptyMetrics(),
+    views: num(v.views),
+    reach: num(v.reach),
+    likes: num(v.likes),
+    comments: num(v.comments),
+    shares: num(v.shares),
+    avgWatchSec: sec(num(v.ig_reels_avg_watch_time)),
+    totalWatchSec: sec(num(v.ig_reels_video_view_total_time)),
+    // Meta 提供的是「前 3 秒略過率」（估計值），留存 = 100 − 略過率
+    retention3s: skip === null ? null : Math.round((100 - skip) * 10) / 10,
+  };
+}
+
+// FB 留存曲線最後一點 = 播到結尾的比例。格式不如預期就回 null，不猜。
+export function completionFromGraph(g: unknown): number | null {
+  if (!g || typeof g !== "object") return null;
+  const pts = Object.entries(g as Record<string, unknown>)
+    .map(([k, v]) => [Number(k), num(v)] as const)
+    .filter((p): p is readonly [number, number] => Number.isFinite(p[0]) && p[1] !== null)
+    .sort((a, b) => a[0] - b[0]);
+  if (pts.length < 3) return null;
+  const max = Math.max(...pts.map((p) => p[1]));
+  if (max <= 0 || max > 100) return null;
+  const last = pts[pts.length - 1][1];
+  // 0～1 的比例換成百分比
+  return Math.round((max <= 1 ? last * 100 : last) * 10) / 10;
+}
+
+export function parseFb(v: Record<string, unknown>): Metrics {
+  const social = (v.post_video_social_actions ?? null) as Record<string, unknown> | null;
+  return {
+    ...emptyMetrics(),
+    views: num(v.blue_reels_play_count),
+    reach: num(v.post_impressions_unique),
+    likes: sum(v.post_video_likes_by_reaction_type),
+    comments: social ? num(social.COMMENT) : null,
+    shares: social ? num(social.SHARE) : null,
+    avgWatchSec: sec(num(v.post_video_avg_time_watched)),
+    totalWatchSec: sec(num(v.post_video_view_time)),
+    completionRate: completionFromGraph(v.post_video_retention_graph),
+    newFollowers: num(v.post_video_followers),
+  };
 }
