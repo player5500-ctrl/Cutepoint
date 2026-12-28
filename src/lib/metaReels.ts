@@ -143,17 +143,51 @@ async function probeIg(id: string): Promise<{ ok: string[]; bad: { metric: strin
   return { ok, bad, values: all };
 }
 
-export async function fetchMetrics(platform: "FB" | "IG", videoId: string): Promise<Metrics> {
+// Meta 實際回傳了哪些指標（只列名稱與子項目，不含數值），用來說明「為什麼沒有數字」
+export function describe(v: Record<string, unknown>): string[] {
+  return Object.entries(v)
+    .map(([k, val]) => {
+      if (!val || typeof val !== "object") return val === undefined || val === null ? `${k}（空）` : k;
+      const keys = Object.keys(val);
+      return `${k}{${keys.length > 6 ? `${keys.length} 項` : keys.join(",")}}`;
+    })
+    .sort();
+}
+
+// FB 舊的觸及已停用；替代指標不在預設回應裡時另外查一次。查不到不影響其他指標。
+export const FB_REACH = "post_total_media_view_unique";
+let fbReachSupported: boolean | null = null;
+async function fbValues(id: string): Promise<Record<string, unknown>> {
+  const v = values(await graph(`${id}/video_insights`));
+  if (v[FB_REACH] === undefined && v.post_impressions_unique === undefined && fbReachSupported !== false) {
+    try {
+      const extra = values(await graph(`${id}/video_insights?metric=${FB_REACH}`));
+      if (extra[FB_REACH] !== undefined) {
+        v[FB_REACH] = extra[FB_REACH];
+        fbReachSupported = true;
+      } else if (v.blue_reels_play_count !== undefined) fbReachSupported = false; // 有播放量卻沒有這個指標 → 不再多查
+    } catch (e) {
+      if (kindOf(e) === "unsupported") fbReachSupported = false;
+    }
+  }
+  return v;
+}
+
+export async function fetchMetrics(platform: "FB" | "IG", videoId: string): Promise<{ metrics: Metrics; returned: string[] }> {
   const id = encodeURIComponent(videoId);
-  if (platform === "FB") return parseFb(values(await graph(`${id}/video_insights`)));
+  if (platform === "FB") {
+    const v = await fbValues(id);
+    return { metrics: parseFb(v), returned: describe(v) };
+  }
   try {
-    return parseIg(values(await graph(`${id}/insights?metric=${(igSupported ?? IG_METRICS).join(",")}`)));
+    const v = values(await graph(`${id}/insights?metric=${(igSupported ?? IG_METRICS).join(",")}`));
+    return { metrics: parseIg(v), returned: describe(v) };
   } catch (e) {
     if (kindOf(e) !== "unsupported") throw e;
     const p = await probeIg(id);
     if (!p.ok.includes(IG_REQUIRED)) throw e;
     igSupported = p.ok;
-    return parseIg(p.values);
+    return { metrics: parseIg(p.values), returned: describe(p.values) };
   }
 }
 
@@ -213,7 +247,20 @@ export async function checkMeta(): Promise<MetaCheck> {
     const info = await graph(`${page}?fields=id,name`);
     const reels = await fbList(page, 10);
     out.fb = { ok: true, name: String(info.name ?? ""), reels: reels.length };
-    if (reels[0]) out.fb.metrics = Object.keys(values(await graph(`${encodeURIComponent(reels[0].videoId)}/video_insights`))).sort();
+    if (reels[0]) {
+      const id = encodeURIComponent(reels[0].videoId);
+      out.fb.metrics = describe(values(await graph(`${id}/video_insights`)));
+      // 觸及的替代指標另外測一次
+      if (!out.fb.metrics.includes(FB_REACH)) {
+        try {
+          const extra = values(await graph(`${id}/video_insights?metric=${FB_REACH}`));
+          if (extra[FB_REACH] !== undefined) out.fb.metrics.push(`${FB_REACH}（另外查詢）`);
+          else out.fb.unsupported = [`${FB_REACH}（沒有回傳）`];
+        } catch (e) {
+          out.fb.unsupported = [`${FB_REACH}（${kindOf(e) === "unsupported" ? "不支援" : scrub((e as Error).message).slice(0, 80)}）`];
+        }
+      }
+    }
     out.token.ok = true;
   } catch (e) {
     out.fb = fail(e);

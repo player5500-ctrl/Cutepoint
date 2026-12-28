@@ -279,9 +279,9 @@ export default function ReelTracker() {
               <p role="alert" className="text-amber-700">⚠ 資料存取授權將在 {tw(check.token.dataAccessExpiresAt)} 到期，需重新授權。</p>
             )}
             {!!check.token.missingScopes.length && <p className="text-amber-700">權杖缺少權限：{check.token.missingScopes.join("、")}</p>}
-            <details className="text-[11px] text-brand-muted">
+            <details open className="text-[11px] text-brand-muted break-all">
               <summary className="cursor-pointer">Meta 實際提供的指標</summary>
-              <p>FB：{check.fb.metrics?.join("、") || "未取得"}</p>
+              <p>FB：{check.fb.metrics?.join("、") || "未取得"}{check.fb.unsupported?.length ? `｜不支援：${check.fb.unsupported.join("、")}` : ""}</p>
               <p>IG：{check.ig.metrics?.join("、") || "未取得"}{check.ig.unsupported?.length ? `｜不支援：${check.ig.unsupported.join("、")}` : ""}</p>
               <p>設定：權杖 {check.env.token ? "✓" : "✗"}{check.env.legacyTokenName ? "（舊名稱）" : ""}｜粉專 ID {check.env.pageId ? "✓" : "自動查詢"}｜IG 帳號 ID {check.env.igUserId ? "✓" : "自動查詢"}</p>
             </details>
@@ -337,7 +337,7 @@ export default function ReelTracker() {
             </div>
           </section>
         ))}
-        <p className="text-[11px] text-brand-muted">括號內是快照實際的發布後時數，各支不同，差距大時比較僅供參考。指標定義不同，FB 與 IG 不可互比：FB 播放不含重播；IG 為瀏覽次數。IG 前3秒留存＝100−略過率（Meta 估計值）。FB 完播率＝留存曲線最後一點（Meta 估計）；IG 完播率與單支新增追蹤 Meta 不提供，可手動填。</p>
+        <p className="text-[11px] text-brand-muted">括號內是快照實際的發布後時數，各支不同，差距大時比較僅供參考。指標定義不同，FB 與 IG 不可互比：FB 播放不含重播；IG 為瀏覽次數。FB 觸及＝不重複觀看者（Meta 於 2026/6 停用舊的觸及指標）。IG 前3秒留存＝100−略過率（Meta 估計值）。FB 完播率＝留存曲線最後一點（Meta 估計）；IG 完播率與單支新增追蹤 Meta 不提供，可手動填。</p>
       </div>
 
       <div className={`${box} text-xs font-semibold`}>

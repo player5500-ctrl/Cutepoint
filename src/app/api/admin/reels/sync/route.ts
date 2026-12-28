@@ -42,13 +42,13 @@ export async function POST(request: Request) {
       .sort((a, b) => dueWindows(b, now).length - dueWindows(a, now).length || b.publishedAt.localeCompare(a.publishedAt))
       .slice(0, 60);
 
-    const results: { id: string; metrics?: Metrics; error?: string; kind?: ErrKind; at: Date }[] = [];
+    const results: { id: string; metrics?: Metrics; returned?: string[]; error?: string; kind?: ErrKind; at: Date }[] = [];
     for (let i = 0; i < targets.length; i += 5)
       await Promise.all(
         targets.slice(i, i + 5).map(async (r) => {
           try {
-            const metrics = await fetchMetrics(r.platform, r.videoId);
-            results.push({ id: r.id, metrics, at: new Date() });
+            const { metrics, returned } = await fetchMetrics(r.platform, r.videoId);
+            results.push({ id: r.id, metrics, returned, at: new Date() });
           } catch (e) {
             results.push({ id: r.id, error: scrub((e as Error).message), kind: kindOf(e), at: new Date() });
           }
@@ -72,7 +72,7 @@ export async function POST(request: Request) {
       } else {
         failed++;
         if (dueWindows(r, x.at).some((w) => !r.errors[w])) newInfo = true;
-        recordError(r, x.error ?? "API 沒有回傳播放量", x.at);
+        recordError(r, x.error ?? `Meta 沒有回傳這支影片的播放量｜${x.returned?.length ? `只回傳：${x.returned.join("、")}` : "回傳空資料"}`.slice(0, 300), x.at);
         if (x.metrics) applyCapture(r, x.metrics, x.at, "meta_api");
       }
     }

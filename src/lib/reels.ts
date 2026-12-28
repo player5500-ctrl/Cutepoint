@@ -247,7 +247,8 @@ export function parseFb(v: Record<string, unknown>): Metrics {
   return {
     ...emptyMetrics(),
     views: num(v.blue_reels_play_count),
-    reach: num(v.post_impressions_unique),
+    // 舊的觸及（post_impressions_unique）Meta 已於 2026-06 停用，改用替代指標「不重複觀看者」
+    reach: num(v.post_total_media_view_unique) ?? num(v.post_impressions_unique),
     likes: sum(v.post_video_likes_by_reaction_type),
     comments: social ? num(social.COMMENT) : null,
     shares: social ? num(social.SHARE) : null,

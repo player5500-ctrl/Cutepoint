@@ -100,6 +100,8 @@ t("Meta 回應解析：缺的指標是 null，不是 0", () => {
   assert.equal(fb.views, 200); assert.equal(fb.totalWatchSec, 65); assert.equal(fb.comments, 2); assert.equal(fb.shares, null);
   assert.equal(fb.reach, null); assert.equal(fb.likes, null); assert.equal(fb.completionRate, null); assert.equal(fb.newFollowers, 1);
   assert.equal(R.parseFb({}).views, null);
+  assert.equal(R.parseFb({ post_total_media_view_unique: 77 }).reach, 77);
+  assert.equal(R.parseFb({ post_impressions_unique: 5 }).reach, 5);
 });
 t("FB 完播率只在留存曲線格式正確時才算", () => {
   assert.equal(R.completionFromGraph({ 0: 1, 1: 0.8, 2: 0.5, 3: 0.25 }), 25);

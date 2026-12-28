@@ -61,6 +61,8 @@ Register-ScheduledTask -Force -TaskName "Cutepoint短影音快照" -Action (New-
 - 2026-12-28 起每天抓一次：滿 24 小時／72 小時／7 天後第一次抓到的數字就是該時點快照，並標示實際是發布後第幾小時（24H 快照實際約 24～48 小時）；超過 36 小時沒抓到就不補。
 - 快照寫入後不覆蓋；人工更正保留前後值與原因。
 - FB 完播率取自留存曲線最後一點；IG 完播率與單支新增追蹤 Meta 不提供，留空（可手動填）。FB 前3秒留存未串接。
+- FB 觸及：Meta 於 2026-06-15 停用 `post_impressions_unique`，改讀替代指標 `post_total_media_view_unique`（不重複觀看者）；Meta 不提供時留空。
+- 某支影片 Meta 沒回播放量時不填 0，卡片上會列出 Meta 實際回傳了哪些指標。
 - 「測試連線」只讀不寫：顯示 FB／IG 是否連得上、權杖到期日、缺少的權限、Meta 實際提供的指標。權杖失效時頁面上方會出現紅色提醒。
 - 清單各平台只取最近 50 則。
 - 資料在 private store `social/reels.json`，每天首次寫入前備份到 `social/backup/`；Preview 使用 `social/preview/`。
