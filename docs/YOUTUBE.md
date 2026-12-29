@@ -9,6 +9,7 @@ Google 主控台的選單名稱可能略有出入。
    - `https://www.googleapis.com/auth/youtube.readonly`
    - `https://www.googleapis.com/auth/yt-analytics.readonly`
 5. 「目標對象」按**發布應用程式**，狀態改成「實際運作中」。停在「測試」的話，授權 7 天就會過期。
+   「發布應用程式」要先在「品牌」頁填好首頁、隱私權政策連結與授權網域，否則按鈕不能按；還沒有隱私權政策頁時，先在「測試使用者」加入頻道帳號（每 7 天要重新授權一次）。
    自己使用（100 人以內）可以不送審；授權時會出現「Google 尚未驗證這個應用程式」，按「進階 → 繼續」。
 6. 「用戶端 → 建立 OAuth 用戶端」：類型選**網頁應用程式**，「已授權的重新導向 URI」填（必須一字不差）：
    `https://cutepoint.vercel.app/api/admin/youtube/callback`

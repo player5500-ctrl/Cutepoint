@@ -125,6 +125,10 @@ export default function Footer() {
               管理後台
             </Link>
             <span className="text-brand-border">|</span>
+            <Link href="/privacy" className="hover:text-brand-orange transition-colors underline font-medium">
+              隱私權政策
+            </Link>
+            <span className="text-brand-border">|</span>
             <span className="text-brand-muted">本網站初步估價僅供參考，實際價格以正式報價單為準。</span>
           </div>
         </div>
