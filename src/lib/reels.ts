@@ -63,7 +63,6 @@ export interface Reel {
   audit: { at: string; window: Win; before: Metrics; after: Metrics; note: string }[];
   // 不追蹤：不再向 Meta 查詢、不顯示失敗、不列入排行與週摘要；已存的資料保留，可恢復
   ignored?: boolean;
-  unpublished?: boolean; // 排程中或草稿：還沒公開，不抓成效、不列入統計
   exactTime?: boolean; // publishedAt 已確認是「公開時間」（FB 的 created_time 其實是上傳時間）
 }
 
@@ -81,7 +80,7 @@ export interface VideoInfo {
   url: string;
   title: string;
   lengthSec: number | null;
-  unpublished?: boolean;
+  unpublished?: boolean; // 排程中或草稿：不建立紀錄，公開後才開始記
   exactTime?: boolean;
 }
 
@@ -107,7 +106,6 @@ export function upsertVideo(store: ReelStore, v: VideoInfo, now = new Date()): R
   const next: Reel = old
     ? { ...old, url: v.url || old.url, title: v.title || old.title, lengthSec: v.lengthSec ?? old.lengthSec }
     : { id, ...v, publishedAt: new Date(v.publishedAt).toISOString(), tags: emptyTags(), snapshots: {}, latest: null, errors: {}, audit: [] };
-  next.unpublished = v.unpublished || undefined;
   if (v.exactTime) {
     next.exactTime = true;
     const at = new Date(v.publishedAt).toISOString();
@@ -117,12 +115,34 @@ export function upsertVideo(store: ReelStore, v: VideoInfo, now = new Date()): R
   return next;
 }
 
+/**
+ * 套用平台清單：只記已公開的影片。回傳清單是否有變動（新增或移除）。
+ * 移除條件：從沒有過真實播放，而且 Meta 說未公開，或 FB 清單讀取成功卻沒有它（排程中的影片不在公開清單）。
+ * 有過播放的一律保留，避免把下架影片的歷史刪掉。
+ */
+export function applyList(store: ReelStore, videos: VideoInfo[], limit = 50): boolean {
+  const before = Object.keys(store.reels).sort().join();
+  const open = videos.filter((v) => !v.unpublished);
+  for (const v of open) upsertVideo(store, v);
+  const hidden = new Set(videos.filter((v) => v.unpublished).map((v) => `${v.platform}:${v.videoId}`));
+  const fb = videos.filter((v) => v.platform === "FB");
+  const listed = new Set(fb.map((v) => `FB:${v.videoId}`));
+  // 清單滿額時更舊的影片本來就不會列出，不能當成未公開
+  const oldest = fb.length >= limit ? fb.map((v) => new Date(v.publishedAt).toISOString()).sort()[0] : "";
+  for (const r of Object.values(store.reels)) {
+    const played = [r.latest?.metrics, ...Object.values(r.snapshots).map((s) => s!.metrics)].some((m) => (m?.views ?? 0) > 0);
+    const absent = r.platform === "FB" && fb.length > 0 && !listed.has(r.id) && r.publishedAt >= oldest;
+    if (!played && !r.ignored && (hidden.has(r.id) || absent)) delete store.reels[r.id];
+  }
+  return before !== Object.keys(store.reels).sort().join();
+}
+
 export const targetAt = (r: Reel, w: Win) => new Date(Date.parse(r.publishedAt) + WINDOWS[w] * 3600_000).toISOString();
 const offsetMin = (r: Reel, w: Win, now: Date) => Math.floor((now.getTime() - Date.parse(targetAt(r, w))) / 60_000);
 
 /** 目前可以擷取快照的時段（尚未有快照、已到目標時間、未超過寬限） */
 export function dueWindows(r: Reel, now: Date): Win[] {
-  if (r.ignored || r.unpublished) return [];
+  if (r.ignored) return [];
   return (Object.keys(WINDOWS) as Win[]).filter((w) => {
     const m = offsetMin(r, w, now);
     return !r.snapshots[w] && m >= 0 && m <= LATE_LIMIT_MIN;
@@ -174,7 +194,6 @@ export function statusOf(r: Reel, w: Win, now: Date): Status {
   const s = r.snapshots[w];
   if (s) return quality(s);
   if (r.ignored) return "ignored";
-  if (r.unpublished) return "pending";
   const m = now.getTime() - Date.parse(targetAt(r, w));
   if (m < 0) return "pending";
   if (m > LATE_LIMIT_MIN * 60_000) return "missing";
@@ -225,7 +244,7 @@ export function planTargets(reels: Reel[], now: Date, manual: boolean, limit = S
   const age = (iso: string) => now.getTime() - Date.parse(iso);
   const stale = (manual ? 1 : 20) * 3600_000; // 快取：剛抓過的不重抓
   return reels
-    .filter((r) => !r.ignored && !r.unpublished)
+    .filter((r) => !r.ignored)
     .filter((r) => dueWindows(r, now).length || (age(r.publishedAt) <= RECENT_DAYS * 86400_000 && (!r.latest || age(r.latest.at) > stale)) || (!r.latest && age(r.publishedAt) <= 30 * 86400_000))
     .sort((a, b) => dueWindows(b, now).length - dueWindows(a, now).length || b.publishedAt.localeCompare(a.publishedAt))
     .slice(0, limit);
@@ -236,13 +255,13 @@ export const nothingDue = (s: ReelStore, now: Date) =>
   !!s.lastSync && now.getTime() - Date.parse(s.lastSync.at) < 20 * 3600_000 && !Object.values(s.reels).some((r) => dueWindows(r, now).length);
 
 /** Meta 影片 status → 是否公開與公開時間；沒有提供就回空物件，沿用 created_time */
-export function publishInfo(status: unknown): { publishedAt?: string; unpublished?: boolean } {
+export function publishInfo(status: unknown, now = new Date()): { publishedAt?: string; unpublished?: boolean } {
   const p = (status as { publishing_phase?: { publish_status?: unknown; publish_time?: unknown } } | null)?.publishing_phase;
   if (!p) return {};
   const t = p.publish_time;
   const ms = typeof t === "number" || /^\d+$/.test(String(t ?? "")) ? Number(t) * 1000 : Date.parse(String(t ?? ""));
   const state = String(p.publish_status ?? "").toLowerCase();
-  return { ...(ms > 0 ? { publishedAt: new Date(ms).toISOString() } : {}), ...(state && state !== "published" ? { unpublished: true } : {}) };
+  return { ...(ms > 0 ? { publishedAt: new Date(ms).toISOString() } : {}), ...((state && state !== "published") || ms > now.getTime() ? { unpublished: true } : {}) };
 }
 
 /** 限流後的退避：1、2、4、8 小時（上限） */

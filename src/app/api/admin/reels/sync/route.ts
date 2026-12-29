@@ -3,7 +3,7 @@ import { fetchMetrics, kindOf, listReels, metaReady, scrub } from "@/lib/metaRee
 import { privateStoreReady } from "@/lib/privateStore";
 import { syncAllowed } from "@/lib/syncAuth";
 import { takeLock } from "@/lib/syncLock";
-import { applyCapture, backoffMs, dueWindows, nothingDue, planTargets, recordError, upsertVideo, usable, type ErrKind, type Metrics, type Platform, type PlatformSync } from "@/lib/reels";
+import { applyCapture, applyList, backoffMs, dueWindows, nothingDue, planTargets, recordError, usable, type ErrKind, type Metrics, type Platform, type PlatformSync } from "@/lib/reels";
 import { loadReels, saveReels } from "@/lib/reelStore";
 
 export const dynamic = "force-dynamic";
@@ -45,8 +45,7 @@ async function run(manual: boolean) {
     }
     const { videos, errors: listErrors } = await listReels(cooling);
     const errors = listErrors.map((e) => `${e.platform} 清單：${e.message}`);
-    const hasNew = videos.some((v) => !planned.reels[`${v.platform}:${v.videoId}`]);
-    for (const v of videos) upsertVideo(planned, v);
+    const listChanged = applyList(planned, videos);
     // 清單讀不到時，已知影片到期的快照仍然要試，並把失敗原因記在該影片上
     const targets = planTargets(Object.values(planned.reels).filter((r) => !cooling.includes(r.platform)), now, manual);
 
@@ -71,7 +70,7 @@ async function run(manual: boolean) {
 
     // 抓完才重新讀取再套用，縮小與後台編輯互相覆蓋的時間窗
     const store = await loadReels();
-    for (const v of videos) upsertVideo(store, v);
+    applyList(store, videos);
     let snapshots = 0;
     let failed = 0;
     for (const x of results) {
@@ -108,7 +107,7 @@ async function run(manual: boolean) {
     const kind = kinds.includes("token") ? "token" : limited.size ? "rate" : kinds[0];
     const message = `檢查 ${results.length} 支、新快照 ${snapshots}、失敗 ${failed}${first ? `｜${first}` : ""}`;
     // 同一個錯誤持續發生（例如權杖失效）時不重複寫入，省下私有儲存的寫入額度
-    const unchanged = !hasNew && !snapshots && !limited.size && !!store.lastSync && !store.lastSync.ok && store.lastSync.message === message;
+    const unchanged = !listChanged && !snapshots && !limited.size && !!store.lastSync && !store.lastSync.ok && store.lastSync.message === message;
     if (unchanged) return NextResponse.json(summary);
     store.lastSync = { at: new Date().toISOString(), ok: !errors.length && !failed && !limited.size, kind, platforms, message };
     await saveReels(store);

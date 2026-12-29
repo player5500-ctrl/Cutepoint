@@ -151,7 +151,7 @@ const short = (r: { platform: string; title: string; at: string; episode: string
 export function qualityIssues(reelStore: ReelStore, rows: Row[], duplicates: LatestPost[], social: SocialStore, now: Date): Issue[] {
   const out: Issue[] = [];
   const add = (id: string, level: Issue["level"], title: string, cause: string, impact: string, fix: string) => out.push({ id, level, title, cause, impact, fix });
-  const reels = Object.values(reelStore.reels).filter((r) => !r.ignored && !r.unpublished);
+  const reels = Object.values(reelStore.reels).filter((r) => !r.ignored);
   // 開始追蹤前就過期的時點不可能抓到，不算缺失
   const since = Object.values(reelStore.reels).flatMap((r) => Object.values(r.snapshots).map((s) => s!.capturedAt)).sort()[0] ?? "";
 

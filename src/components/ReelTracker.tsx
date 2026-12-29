@@ -99,7 +99,7 @@ function ReelCard({ r, now, act }: { r: Reel; now: Date; act: (body: object) => 
         <div className="min-w-0">
           <p className="font-black break-words">【{r.platform}】{r.title.slice(0, 80) || "（無文字）"}</p>
           <p className="text-[11px] text-brand-muted">
-            {r.unpublished ? "尚未公開（排程中或草稿），預定" : "發布"} {tw(r.publishedAt)}｜片長 {r.lengthSec ? `${Math.round(r.lengthSec)} 秒` : "未提供"}｜{catOf(r)}｜{TRAFFIC[r.tags.traffic]}
+            發布 {tw(r.publishedAt)}｜片長 {r.lengthSec ? `${Math.round(r.lengthSec)} 秒` : "未提供"}｜{catOf(r)}｜{TRAFFIC[r.tags.traffic]}
             {r.url && <> ｜<a className="underline" href={r.url} target="_blank" rel="noreferrer">開啟影片</a></>}
           </p>
         </div>

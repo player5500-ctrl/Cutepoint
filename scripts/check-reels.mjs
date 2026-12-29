@@ -133,6 +133,20 @@ t("Meta 公開狀態與時間", () => {
   assert.deepEqual(f("published", 1764547200), { publishedAt: "2025-12-01T00:00:00.000Z" });
   assert.deepEqual(f("scheduled", "2026-12-31T04:00:00+0000"), { publishedAt: "2026-12-31T04:00:00.000Z", unpublished: true });
   assert.deepEqual(f("draft"), { unpublished: true }); assert.deepEqual(R.publishInfo(undefined), {}); assert.deepEqual(f("published"), {});
+  assert.equal(R.publishInfo({ publishing_phase: { publish_status: "published", publish_time: at(9).toISOString() } }, at(1)).unpublished, true); // 時間還沒到
+});
+t("未公開不建立紀錄；舊的未公開紀錄移除；公開後才記；有播放的不刪", () => {
+  const v = (id, h, x = {}) => ({ platform: "FB", videoId: id, publishedAt: at(h).toISOString(), url: "", title: "t", lengthSec: null, exactTime: true, ...x });
+  const s = R.emptyReelStore();
+  const stale = make(s, "FB", "new-year"); stale.latest = { at: at(9).toISOString(), metrics: m(0, { totalWatchSec: 19 }) };
+  R.applyCapture(make(s, "FB", "gone"), m(50), at(24), "meta_api"); make(s, "IG", "ig");
+  assert.equal(R.applyList(s, [v("live", 0), v("draft", 90, { unpublished: true })]), true);
+  assert.deepEqual(Object.keys(s.reels).sort(), ["FB:gone", "FB:live", "IG:ig"]);
+  assert.equal(R.applyList(s, [v("live", 0)]), false);
+  assert.equal(R.applyList(s, []), false); // 清單讀取失敗不刪任何東西
+  R.applyList(s, [v("live", 0), v("new-year", 200)]);
+  assert.equal(s.reels["FB:new-year"].publishedAt, at(200).toISOString()); assert.equal(s.reels["FB:new-year"].latest, null);
+  const full = R.emptyReelStore(); make(full, "FB", "older"); R.applyList(full, [v("x", 5)], 1); assert.ok(full.reels["FB:older"]); // 清單滿額，更舊的不動
 });
 t("排程影片：公開前不抓、不排行；公開時間更正後快照重新歸位且留紀錄", () => {
   const s = R.emptyReelStore(); const r0 = make(s, "FB", "9");
@@ -142,9 +156,8 @@ t("排程影片：公開前不抓、不排行；公開時間更正後快照重�
   assert.equal(a.snapshots.h24.metrics.views, 184); assert.equal(a.snapshots.h72, undefined); assert.equal(R.actualHours(a, "h24"), 30);
   assert.equal(a.audit.length, 1); assert.equal(a.audit[0].before.views, 184);
   assert.equal(R.upsertVideo(s, { ...info, publishedAt: at(70).toISOString() }, at(102)).audit.length, 1); // 重複同步不重複記
-  const b = R.upsertVideo(s, { ...info, publishedAt: at(300).toISOString(), unpublished: true }, at(103));
+  const b = R.upsertVideo(s, { ...info, publishedAt: at(300).toISOString() }, at(103));
   assert.deepEqual(b.snapshots, {}); assert.equal(b.latest, null); assert.equal(b.audit.length, 2);
-  assert.deepEqual(R.planTargets([b], at(330), true), []); assert.equal(R.statusOf(b, "h24", at(330)), "pending");
   const c = R.upsertVideo(s, { ...info, publishedAt: at(300).toISOString() }, at(325));
   assert.deepEqual(R.dueWindows(c, at(325)), ["h24"]);
 });

@@ -441,7 +441,7 @@ function AnalyticsPanel() {
   const v = (n: number) => (noData ? "—" : n.toLocaleString());
 
   const health = buildHealth(data, { apiStatus, lastSuccessAt: resp?.lastSuccessAt, csvLastImport: social.lastImportDate });
-  const reelList = Object.values(reelStore.reels).filter((r) => !r.unpublished);
+  const reelList = Object.values(reelStore.reels);
   const { rows, duplicates } = unify(reelList, social.posts);
   const posts = enrich(social.posts, rows);
   const periodPosts = posts.filter((p) => p.at.slice(0, 10) >= period.start && p.at.slice(0, 10) <= period.end);
