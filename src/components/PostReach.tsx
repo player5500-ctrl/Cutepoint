@@ -803,25 +803,27 @@ export function BestTime({ api }: { api: SocialApi }) {
       ],
     },
   ];
-  // 樣本足夠（≥3 則）的格子中，中位數最高者
-  let best: { text: string; v: number } | null = null;
-  for (const t of tables) {
-    for (const r of t.rows) {
-      for (const pf of PLATFORMS) {
-        const s = groupStat(mature.filter((p) => p.platform === pf && r.match(p)));
-        if (s.enough && s.median !== null && (!best || s.median > best.v)) best = { text: `${pf}｜${t.title.split("（")[0]} ${r.label}`, v: s.median };
-      }
-    }
-  }
+  // FB、IG 指標定義不同，各自找「樣本足夠（≥3 則）且中位數最高」的小時
+  const best = PLATFORMS.map((pf) => {
+    const top = tables[0].rows
+      .map((r) => ({ label: r.label, s: groupStat(mature.filter((p) => p.platform === pf && r.match(p))) }))
+      .filter((x) => x.s.enough && x.s.median !== null)
+      .sort((a, b) => b.s.median! - a.s.median!)[0];
+    return { pf, text: top ? `${top.label}（中位數 ${Math.round(top.s.median!)}%，${top.s.n} 則）` : "各時段都不足 3 則，暫無建議" };
+  });
   return (
     <div className="bg-white rounded-3xl border border-brand-border shadow-sm p-5 sm:p-6 space-y-4 min-w-0">
       <p className="text-[11px] font-semibold text-brand-muted leading-relaxed">
         只納入發布滿 {MATURE_DAYS} 天的貼文（{mature.length} 則；另有 {all.length - mature.length} 則觀察期不足，暫不比較）。格內為「中位數／樣本數」，
         * 表示樣本少於 3 則、資料不足，不能據此判斷。單一貼文不能直接判定最佳時段。
       </p>
-      <p className="text-xs font-black text-brand-dark">
-        {best ? `目前樣本足夠的項目中，中位數最高：${best.text}（${Math.round(best.v)}%）` : "樣本都不足 3 則，暫無發文時間建議，請持續累積測試。"}
-      </p>
+      <div className="grid sm:grid-cols-2 gap-2">
+        {best.map((b) => (
+          <p key={b.pf} className="rounded-xl border border-brand-border p-3 text-sm font-black text-brand-dark">
+            {b.pf} 目前最佳時段：{b.text}
+          </p>
+        ))}
+      </div>
       {tables.map((t) => (
         <details key={t.title} open={t.title.startsWith("小時")}>
           <summary className="text-xs font-bold text-brand-dark cursor-pointer">{t.title}</summary>

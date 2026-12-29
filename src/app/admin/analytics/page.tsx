@@ -739,13 +739,15 @@ function AnalyticsPanel() {
             <div className="p-2 sm:p-3"><SocialImport api={social} /></div>
           </details>
           <details className="bg-white rounded-3xl border border-brand-border shadow-sm">
-            <summary className="px-5 py-3 text-xs font-extrabold text-brand-dark cursor-pointer">展開詳細數據（平台比較、CSV 排行、發文時間）</summary>
+            <summary className="px-5 py-3 text-xs font-extrabold text-brand-dark cursor-pointer">展開詳細數據（平台比較、CSV 排行）</summary>
             <div className="p-2 sm:p-3 space-y-3">
               <PlatformCompare a={data} api={social} period={period} />
               <TopPosts a={data} api={social} period={period} />
-              <BestTime api={social} />
             </div>
           </details>
+        </Section>
+        <Section n="best-time" title="最佳發文時間" sub="依小時、星期、格式比較觸及率；樣本少時僅供參考">
+          <BestTime api={social} />
         </Section>
         </div>
 
