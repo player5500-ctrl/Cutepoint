@@ -63,6 +63,31 @@ const orderNotes = [
   "建議搭配玻璃罩收藏，可提升保護性與展示效果。",
 ];
 
+// ====== 價目表（依 2026-11-02 最新「3D 模型價目表」圖對齊；與 calculator/page.tsx 的 sizePricing 一致）======
+const figurePrices = [
+  ["7cm", 1699], ["8cm", 1999], ["9cm", 2499], ["10cm", 2999], ["11cm", 3499],
+  ["12cm", 3999], ["13cm", 4499], ["14cm", 4999], ["15cm", 5499],
+] as const;
+
+const reliefPhotoPrices = [
+  ["3×4吋", 999], ["4×6吋", 1499], ["5×7吋", 1999], ["6×8吋", 2699], ["8×10吋", 4499],
+] as const;
+
+const otherProducts = [
+  { name: "小相框", spec: "4×4cm", price: 750 },
+  { name: "大相框", spec: "8×8cm", price: 1250 },
+  { name: "寵物名牌", spec: "11cm", price: 1299 },
+  { name: "磁鐵貼・各式小文件夾子", spec: "3cm", price: 399, original: 499, note: "加價購" },
+  { name: "音樂盒", spec: "6cm", price: 1599 },
+];
+
+const addonServices = [
+  ["玻璃罩（小）", 300], ["玻璃罩（大）", 600], ["質感相框（小）", 100],
+  ["質感相框（大）", 150], ["禮盒", 500], ["加急製作", 300],
+] as const;
+
+const nt = (n: number) => `NT$${n.toLocaleString("zh-TW")}`;
+
 export default function PrintingNotesPage() {
   return (
     <div className="w-full py-12 md:py-16 bg-brand-cream/20">
@@ -86,6 +111,101 @@ export default function PrintingNotesPage() {
             position="left"
           />
         </div>
+
+        {/* 3D 模型價目表 */}
+        <section className="max-w-5xl mx-auto mb-12 space-y-5" aria-labelledby="price-list-title">
+          <div className="text-center space-y-2">
+            <h2 id="price-list-title" className="text-2xl sm:text-3xl font-black text-brand-dark">
+              3D 模型價目表
+            </h2>
+            <p className="text-xs sm:text-sm text-brand-muted font-medium">
+              依尺寸報價｜透明價格｜客製化 3D 公仔
+            </p>
+          </div>
+
+          <div className="bg-white rounded-2xl border border-brand-border/60 p-5 sm:p-6 shadow-sm">
+            <h3 className="text-base font-black text-brand-dark mb-4">Q版人物・寵物 3D 公仔</h3>
+            <div className="overflow-x-auto">
+              <table className="w-full text-center text-xs sm:text-sm">
+                <thead>
+                  <tr className="text-brand-muted font-bold">
+                    <th scope="row" className="py-2 pr-3 text-left whitespace-nowrap">
+                      尺寸<span className="block text-[10px] font-medium">（最大邊）</span>
+                    </th>
+                    {figurePrices.map(([size]) => (
+                      <th key={size} scope="col" className="py-2 px-2 font-black text-brand-dark whitespace-nowrap">
+                        {size}
+                      </th>
+                    ))}
+                    <th scope="col" className="py-2 px-2 font-black text-brand-dark whitespace-nowrap">更大尺寸</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr className="border-t border-brand-border/60">
+                    <th scope="row" className="py-3 pr-3 text-left font-bold text-brand-muted">售價</th>
+                    {figurePrices.map(([size, price]) => (
+                      <td key={size} className="py-3 px-2 font-black text-brand-orange whitespace-nowrap">
+                        {nt(price)}
+                      </td>
+                    ))}
+                    <td className="py-3 px-2 font-bold text-brand-muted whitespace-nowrap">另外報價</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <p className="mt-3 text-[11px] sm:text-xs text-brand-muted font-medium leading-relaxed">
+              尺寸為最大邊長計算，包含底座與附加物｜附加物 NT$200–500 不等｜任何問題都可以隨時與我們聯繫！
+            </p>
+          </div>
+
+          <div className="bg-white rounded-2xl border border-brand-border/60 p-5 sm:p-6 shadow-sm">
+            <h3 className="text-base font-black text-brand-dark mb-4">立體浮雕相片</h3>
+            <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
+              {reliefPhotoPrices.map(([size, price]) => (
+                <div key={size} className="rounded-xl bg-brand-cream/40 px-3 py-3 text-center">
+                  <div className="text-xs sm:text-sm font-bold text-brand-dark">{size}</div>
+                  <div className="text-sm sm:text-base font-black text-brand-orange">{nt(price)}</div>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+            <div className="bg-white rounded-2xl border border-brand-border/60 p-5 sm:p-6 shadow-sm">
+              <h3 className="text-base font-black text-brand-dark mb-4">其他產品</h3>
+              <ul className="divide-y divide-brand-border/60">
+                {otherProducts.map((item) => (
+                  <li key={item.name} className="flex items-center justify-between gap-3 py-2.5 text-xs sm:text-sm">
+                    <span className="font-bold text-brand-dark">
+                      {item.name}
+                      <span className="ml-1.5 text-[11px] font-medium text-brand-muted">{item.spec}</span>
+                    </span>
+                    <span className="text-right whitespace-nowrap">
+                      {item.original && (
+                        <span className="mr-1.5 text-[11px] text-brand-muted line-through">{nt(item.original)}</span>
+                      )}
+                      {item.note && (
+                        <span className="mr-1 text-[11px] font-bold text-brand-orange">{item.note}</span>
+                      )}
+                      <span className="font-black text-brand-orange">{nt(item.price)}</span>
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+            <div className="bg-white rounded-2xl border border-brand-border/60 p-5 sm:p-6 shadow-sm">
+              <h3 className="text-base font-black text-brand-dark mb-4">加購服務</h3>
+              <ul className="divide-y divide-brand-border/60">
+                {addonServices.map(([name, price]) => (
+                  <li key={name} className="flex items-center justify-between gap-3 py-2.5 text-xs sm:text-sm">
+                    <span className="font-bold text-brand-dark">{name}</span>
+                    <span className="font-black text-brand-orange whitespace-nowrap">{nt(price)}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          </div>
+        </section>
 
         <div className="max-w-5xl mx-auto grid grid-cols-1 lg:grid-cols-2 gap-5">
           {noteSections.map((section, index) => (
