@@ -48,7 +48,7 @@ async function http(url: string, init: RequestInit): Promise<any> {
 export function authUrl(redirectUri: string, state: string) {
   return `${URLS.auth}?${new URLSearchParams({
     client_id: client().client_id, redirect_uri: redirectUri, response_type: "code", scope: YT_SCOPES.join(" "),
-    access_type: "offline", prompt: "consent", state,
+    access_type: "offline", prompt: "consent select_account", state,
   })}`;
 }
 const form = (data: Record<string, string>) => ({ method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: new URLSearchParams(data).toString() });
