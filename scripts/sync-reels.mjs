@@ -1,4 +1,4 @@
-// 每天 12:00 由 Windows 工作排程器呼叫：抓到期的 24H／72H／7天 快照。金鑰同 upload-weekly.mjs。
+// 由 Windows 工作排程器每小時呼叫：有到期的 24H／72H／7天 快照才抓，沒有就直接結束。金鑰同 upload-weekly.mjs。
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -25,16 +25,19 @@ try {
     return json;
   };
   // 影片快照優先；留言排在後面，快照失敗也仍會嘗試
+  let skipped = false;
   try {
     const json = await post("/api/admin/reels/sync");
-    log(`檢查 ${json.checked}｜新快照 ${json.snapshots}｜失敗 ${json.failed}${json.errors?.length ? `｜${json.errors.join("；")}` : ""}`);
+    skipped = json.skipped === true;
+    if (skipped) console.log("沒有到期的快照");
+    else log(`檢查 ${json.checked}｜新快照 ${json.snapshots}｜失敗 ${json.failed}${json.errors?.length ? `｜${json.errors.join("；")}` : ""}`);
     if (json.failed || json.errors?.length) process.exitCode = 1;
   } catch (e) {
     log(`快照失敗｜${e.message}`);
     process.exitCode = 1;
   }
-  const leads = await post("/api/admin/leads/sync");
-  log(`新留言 ${leads.added}${leads.errors?.length ? `｜${leads.errors.join("；")}` : ""}`);
+  const leads = skipped ? null : await post("/api/admin/leads/sync");
+  if (leads) log(`新留言 ${leads.added}${leads.errors?.length ? `｜${leads.errors.join("；")}` : ""}`);
 } catch (e) {
   log(`失敗｜${e.message}`);
   process.exitCode = 1;

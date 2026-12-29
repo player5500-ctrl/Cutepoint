@@ -893,7 +893,13 @@ export function buildHealth(a: CutepointAnalytics | null, ctx: HealthContext): H
     if (a.trendGaDays > a.period.days) {
       out.push({ id: "range", level: "error", title: "日期範圍錯誤", detail: `預期 ${a.period.days} 天，GA4 回傳 ${a.trendGaDays} 天。` });
     }
-    if (a.trendGaDays < a.period.days) {
+    const noGa = (a.trend ?? []).filter((t) => t.users === null).map((t) => t.date);
+    const lastGa = (a.trend ?? []).filter((t) => t.users !== null).map((t) => t.date).pop() ?? "";
+    const settled = shiftDate(today, -2).replace(/-/g, "");
+    if (noGa.length && noGa.every((d) => d < lastGa && d < settled)) {
+      // GA4 已過處理期、之後的日子也正常收到 → 追蹤沒有持續中斷，只是那天沒有紀錄
+      out.push({ id: "ga_days_quiet", level: "info", title: `${noGa.map((d) => `${Number(d.slice(4, 6))}/${Number(d.slice(6))}`).join("、")} 沒有訪客紀錄`, detail: "GA4 已過處理期，之後的日期也正常收到資料，追蹤沒有持續中斷；最可能是當天正式網站沒有訪客（後台與測試網址不計）。不用處理。" });
+    } else if (a.trendGaDays < a.period.days) {
       out.push({ id: "ga_days_missing", level: "warn", title: `有 ${a.period.days - a.trendGaDays} 天沒有收到 GA4 資料`, detail: `沒有資料的日期：${(a.trend ?? []).filter((t) => t.users === null).map((t) => `${Number(t.date.slice(4, 6))}/${Number(t.date.slice(6))}`).join("、") || "未取得"}。可能原因：GA4 尚在處理（最近 1～2 天）、當天沒有訪客、或追蹤中斷；無法只靠這點判定故障。影響：本期合計可能偏低。建議：兩天後重看，仍沒有再用 GA4 即時報表確認追蹤。` });
     }
     if (a.totals.calc.events === 0 && a.funnel.calcPageSessions > 0) {

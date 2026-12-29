@@ -99,7 +99,7 @@ function ReelCard({ r, now, act }: { r: Reel; now: Date; act: (body: object) => 
         <div className="min-w-0">
           <p className="font-black break-words">【{r.platform}】{r.title.slice(0, 80) || "（無文字）"}</p>
           <p className="text-[11px] text-brand-muted">
-            發布 {tw(r.publishedAt)}｜片長 {r.lengthSec ? `${Math.round(r.lengthSec)} 秒` : "未提供"}｜{catOf(r)}｜{TRAFFIC[r.tags.traffic]}
+            {r.unpublished ? "尚未公開（排程中或草稿），預定" : "發布"} {tw(r.publishedAt)}｜片長 {r.lengthSec ? `${Math.round(r.lengthSec)} 秒` : "未提供"}｜{catOf(r)}｜{TRAFFIC[r.tags.traffic]}
             {r.url && <> ｜<a className="underline" href={r.url} target="_blank" rel="noreferrer">開啟影片</a></>}
           </p>
         </div>
@@ -263,7 +263,7 @@ export default function ReelTracker() {
       <div className={`${box} space-y-2 text-xs font-semibold`}>
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div role="status">
-            <p className="font-black">自動同步：{ready ? "每天 12:00（由店內電腦排程執行，電腦需開機）" : "尚未設定權杖"}</p>
+            <p className="font-black">自動同步：{ready ? "由店內電腦排程執行（建議每小時，電腦需開機）" : "尚未設定權杖"}</p>
             {(["FB", "IG"] as const).map((p) => {
               const s = store.lastSync?.platforms?.[p];
               const waiting = Date.parse(s?.retryAfter ?? "") > now.getTime();
@@ -317,7 +317,7 @@ export default function ReelTracker() {
         <details className="text-[11px] text-brand-muted">
           <summary className="cursor-pointer">規則、紀錄與備份</summary>
           <p>{store.lastSync ? `最近一次：${tw(store.lastSync.at)}｜${store.lastSync.message}` : "尚未同步過"}</p>
-          <p>快照品質：目標時間後 2 小時內＝標準；2～6 小時＝延遲；超過 6 小時＝僅供參考；超過 36 小時沒抓到＝缺失，不回填。免費做法每天 12:00 抓一次，多數快照會是延遲或僅供參考。時間為台北時間。</p>
+          <p>快照品質：目標時間後 2 小時內＝標準；2～6 小時＝延遲；超過 6 小時＝僅供參考；超過 36 小時沒抓到＝缺失，不回填。排程每小時檢查，有到期的才抓。時間為台北時間。</p>
           <button className={btn} onClick={() => {
             const url = URL.createObjectURL(new Blob([JSON.stringify(store, null, 2)], { type: "application/json" }));
             const a = document.createElement("a");

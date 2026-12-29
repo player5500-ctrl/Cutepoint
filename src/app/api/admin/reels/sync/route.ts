@@ -3,7 +3,7 @@ import { fetchMetrics, kindOf, listReels, metaReady, scrub } from "@/lib/metaRee
 import { privateStoreReady } from "@/lib/privateStore";
 import { syncAllowed } from "@/lib/syncAuth";
 import { takeLock } from "@/lib/syncLock";
-import { applyCapture, backoffMs, dueWindows, planTargets, recordError, upsertVideo, type ErrKind, type Metrics, type Platform, type PlatformSync } from "@/lib/reels";
+import { applyCapture, backoffMs, dueWindows, nothingDue, planTargets, recordError, upsertVideo, usable, type ErrKind, type Metrics, type Platform, type PlatformSync } from "@/lib/reels";
 import { loadReels, saveReels } from "@/lib/reelStore";
 
 export const dynamic = "force-dynamic";
@@ -13,6 +13,12 @@ export async function POST(request: Request) {
   if (!syncAllowed(request)) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   if (!privateStoreReady()) return NextResponse.json({ error: "尚未設定私有儲存空間" }, { status: 503 });
   if (!metaReady()) return NextResponse.json({ error: "尚未設定 META_PAGE_ACCESS_TOKEN（設定後需重新部署）" }, { status: 503 });
+  const manual = new URL(request.url).searchParams.get("all") === "1";
+  try {
+    if (!manual && nothingDue(await loadReels(), new Date())) return NextResponse.json({ checked: 0, snapshots: 0, failed: 0, errors: [], skipped: true });
+  } catch {
+    return NextResponse.json({ error: "讀取同步狀態失敗，請稍後再試" }, { status: 503 });
+  }
   let release: (() => Promise<void>) | null;
   try {
     release = await takeLock();
@@ -21,7 +27,7 @@ export async function POST(request: Request) {
   }
   if (!release) return NextResponse.json({ error: "同步正在進行中，請稍候再試" }, { status: 409 });
   try {
-    return await run(new URL(request.url).searchParams.get("all") === "1");
+    return await run(manual);
   } finally {
     await release();
   }
@@ -71,11 +77,11 @@ async function run(manual: boolean) {
     for (const x of results) {
       const r = store.reels[x.id];
       if (!r) continue;
-      if (x.metrics && x.metrics.views !== null) {
+      if (x.metrics && usable(x.metrics)) {
         snapshots += applyCapture(r, x.metrics, x.at, "meta_api").length;
       } else {
         failed++;
-        recordError(r, x.error ?? `Meta 沒有回傳這支影片的播放量｜${x.returned?.length ? `只回傳：${x.returned.join("、")}` : "回傳空資料"}`.slice(0, 300), x.at);
+        recordError(r, x.error ?? (x.metrics?.views === 0 ? "Meta 回傳播放量 0 卻有觀看時間，下次重試" : `Meta 沒有回傳這支影片的播放量｜${x.returned?.length ? `只回傳：${x.returned.join("、")}` : "回傳空資料"}`).slice(0, 300), x.at);
         if (x.metrics) applyCapture(r, x.metrics, x.at, "meta_api");
       }
     }

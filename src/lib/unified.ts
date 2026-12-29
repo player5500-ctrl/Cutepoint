@@ -1,5 +1,5 @@
 // API（Meta）與 CSV 資料的統一檢視、數據品質檢查、短影音實驗比較、每週建議。純函式。
-import { abnormal, actualHours, quality, RECENT_DAYS, statusOf, taipeiDay, WIN_LABEL, type Platform, type Reel, type ReelStore, type Win } from "./reels.ts";
+import { abnormal, actualHours, LATE_LIMIT_MIN, quality, RECENT_DAYS, statusOf, taipeiDay, targetAt, WIN_LABEL, type Platform, type Reel, type ReelStore, type Win } from "./reels.ts";
 import { categoryOf, extractEpisode, type Category, type EpisodeRecord, type LatestPost, type SocialStore } from "./socialAnalytics.ts";
 
 const taipeiAt = (iso: string) => new Date(Date.parse(iso) + 8 * 3600_000).toISOString().slice(0, 16).replace("T", " ");
@@ -28,6 +28,7 @@ export interface Row {
   reel?: Reel;
   post?: LatestPost;
   source: "API＋CSV" | "API" | "CSV";
+  byTime?: boolean; // CSV 沒有 ID／網址，依公開時間（同平台、±2 分鐘、雙方都唯一）配對
   pending: boolean; // CSV 紀錄疑似同一支但無法確認 → 不另外計算
 }
 
@@ -37,12 +38,32 @@ const bEpisode = (title: string) => {
 };
 export const episodeOf = (r: Reel) => r.tags.episode || extractEpisode(r.title) || bEpisode(r.title);
 
+const captionKey = (t: string) => t.replace(/https?:\/\/\S+/g, "").replace(/[^\p{L}\p{N}]/gu, "").slice(0, 20);
+
 /** 每支影片只出現一次；無法可靠配對但時間相近的 CSV 紀錄標「待確認」且不列入統計 */
 export function unify(reels: Reel[], posts: LatestPost[]): { rows: Row[]; duplicates: LatestPost[] } {
   const used = new Set<string>();
   const duplicates: LatestPost[] = [];
+  const sure = new Map(reels.map((r) => [r.id, posts.filter((p) => samePost(r, p))]));
+  const taken = new Set([...sure.values()].flat().map((p) => p.key));
+  // 時間配對：只用已確認公開時間的影片，且雙方都只有一個候選
+  const open = reels.filter((r) => r.exactTime && !r.ignored && !sure.get(r.id)!.length);
+  const free = posts.filter((p) => !taken.has(p.key) && p.format === "Reel");
+  const timed = new Map<string, LatestPost>();
+  // 先配同一分鐘，剩下的才放寬到 ±2 分鐘（避免連發三支時互相混淆）
+  for (const tolerance of [0, 2]) {
+    const near = (r: Reel, p: LatestPost) => r.platform === p.platform && minutes(taipeiAt(r.publishedAt), p.at) <= tolerance;
+    const done = new Set([...timed.values()].map((p) => p.key));
+    const rs = open.filter((r) => !timed.has(r.id));
+    const ps = free.filter((p) => !done.has(p.key));
+    for (const r of rs) {
+      const c = ps.filter((p) => near(r, p));
+      if (c.length === 1 && rs.filter((x) => near(x, c[0])).length === 1) timed.set(r.id, c[0]);
+    }
+  }
   const rows: Row[] = reels.map((r) => {
-    const hits = posts.filter((p) => !used.has(p.key) && samePost(r, p));
+    const byTime = timed.get(r.id);
+    const hits = byTime ? [byTime] : sure.get(r.id)!.filter((p) => !used.has(p.key));
     hits.forEach((p) => used.add(p.key));
     duplicates.push(...hits.slice(1));
     const post = hits[0];
@@ -51,7 +72,7 @@ export function unify(reels: Reel[], posts: LatestPost[]): { rows: Row[]; duplic
     return {
       key: r.id, platform: r.platform, at: taipeiAt(r.publishedAt), title, url: r.url || post?.url || "",
       category: categoryOf(title, episode, r.tags.category || post?.category), episode, reel: r, post,
-      source: post ? "API＋CSV" : "API", pending: false,
+      source: post ? "API＋CSV" : "API", pending: false, ...(byTime ? { byTime: true } : {}),
     };
   });
   const apiOnly = rows.filter((x) => !x.post);
@@ -64,7 +85,25 @@ export function unify(reels: Reel[], posts: LatestPost[]): { rows: Row[]; duplic
       pending: video && apiOnly.some((x) => x.platform === p.platform && minutes(x.at, p.at) <= 5),
     });
   }
+  // 同一支片 FB 有集數、IG 沒寫（或相反）：文案開頭相同且集數只有一種時互相帶入
+  const eps = new Map<string, Set<string>>();
+  const bird = (x: Row) => x.category === "鳥事四起" || x.category === "鳥有歪理";
+  for (const x of rows) if (x.episode && bird(x)) eps.set(captionKey(x.title), (eps.get(captionKey(x.title)) ?? new Set()).add(x.episode));
+  for (const x of rows) {
+    const k = captionKey(x.title);
+    const found = eps.get(k);
+    if (!x.episode && bird(x) && k.length >= 10 && found?.size === 1) x.episode = [...found][0];
+  }
   return { rows: rows.sort((a, b) => b.at.localeCompare(a.at)), duplicates };
+}
+
+/** 把配對到的文案、分類、集數帶回 CSV 貼文（CSV 本身沒有文案欄） */
+export function enrich(posts: LatestPost[], rows: Row[]): LatestPost[] {
+  const by = new Map(rows.flatMap((x) => (x.post && x.reel ? [[x.post.key, x] as const] : [])));
+  return posts.map((p) => {
+    const x = by.get(p.key);
+    return x ? { ...p, title: p.title || x.title, category: p.category || x.category, episode: p.episode ?? x.episode } : p;
+  });
 }
 
 // 定義相同、可以互相核對的指標（FB 播放量與 CSV 瀏覽量定義不同，不比）
@@ -80,6 +119,8 @@ export function sourceDiffs(rows: Row[]): string[] {
   const out: string[] = [];
   for (const { reel, post, platform, title } of rows) {
     if (!reel?.latest || !post) continue;
+    // 剛發布的影片幾小時內就會差很多，不算異常
+    if (Date.parse(reel.latest.at) - Date.parse(reel.publishedAt) < 72 * 3600_000) continue;
     const day = taipeiDay(reel.latest.at);
     const snap = post.snaps.find((s) => s.date === day);
     if (!snap) continue;
@@ -110,7 +151,9 @@ const short = (r: { platform: string; title: string; at: string; episode: string
 export function qualityIssues(reelStore: ReelStore, rows: Row[], duplicates: LatestPost[], social: SocialStore, now: Date): Issue[] {
   const out: Issue[] = [];
   const add = (id: string, level: Issue["level"], title: string, cause: string, impact: string, fix: string) => out.push({ id, level, title, cause, impact, fix });
-  const reels = Object.values(reelStore.reels).filter((r) => !r.ignored);
+  const reels = Object.values(reelStore.reels).filter((r) => !r.ignored && !r.unpublished);
+  // 開始追蹤前就過期的時點不可能抓到，不算缺失
+  const since = Object.values(reelStore.reels).flatMap((r) => Object.values(r.snapshots).map((s) => s!.capturedAt)).sort()[0] ?? "";
 
   const odd = rows.filter((x) => x.reel && !x.reel.ignored && [...Object.values(x.reel.snapshots).map((s) => s!.metrics), ...(x.reel.latest ? [x.reel.latest.metrics] : [])].some(abnormal));
   if (odd.length) add("views0", "warn", `${odd.length} 支影片播放量 0 卻有觀看時間`, "Meta 回傳的指標互相矛盾。", "這些數字不列入排行。", `到 Meta 後台核對，必要時在影片卡片按「更正」：${names(odd.map(short))}`);
@@ -121,10 +164,10 @@ export function qualityIssues(reelStore: ReelStore, rows: Row[], duplicates: Lat
   const recent = reels.filter((r) => now.getTime() - Date.parse(r.publishedAt) <= RECENT_DAYS * 86400_000);
   for (const r of recent) for (const w of ["h24", "h72", "d7"] as Win[]) {
     const s = statusOf(r, w, now);
-    if (s === "missing") missing++;
+    if (s === "missing" && new Date(Date.parse(targetAt(r, w)) + LATE_LIMIT_MIN * 60_000).toISOString() >= since) missing++;
     if (s === "delayed" || s === "reference") late++;
   }
-  if (missing || late) add("snapshots", "info", `近 ${RECENT_DAYS} 天影片：快照缺失 ${missing} 個、延遲或僅供參考 ${late} 個`, "目前每天 12:00 抓一次，多數快照會晚超過 2 小時；電腦沒開或 Meta 限流也會漏抓。", "預設排行只列標準快照；缺失的不會用現在的累計值回填。", "想提高標準快照比例，可把 Windows 排程改成每小時一次（免費，電腦需開機）。");
+  if (missing || late) add("snapshots", "info", `近 ${RECENT_DAYS} 天影片：快照缺失 ${missing} 個、延遲或僅供參考 ${late} 個`, "擷取時間離目標超過 2 小時；通常是電腦沒開、排程沒執行或 Meta 限流。", "預設排行只列標準快照；缺失的不會用現在的累計值回填。", "確認 Windows 排程「Cutepoint短影音快照」為每小時一次，且發片後 1、3、7 天的時點電腦有開機。");
 
   const seen = new Map<string, string>();
   const dupVideo: string[] = [];

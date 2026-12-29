@@ -87,4 +87,26 @@ t("舊片不算缺失；清單顯示日期與文案而非內部代號", () => {
   const fix = U.qualityIssues(store, u.rows, u.duplicates, S.emptyStore(), at30d).find((i) => i.id === "series").fix;
   assert.ok(fix.includes("12/1 08:00") && fix.includes("（無文案）") && !fix.includes("FB:222"), fix);
 });
+t("公開時間配對：IG 與已確認公開時間的 FB 自動配對；不唯一或時間未確認就維持待確認", () => {
+  const ig = { ...make("i1", "IG", "《鳥事四起》AI也想離職 本來想靠 AI 提高工作效率"), exactTime: true };
+  const p = csv("IG|t", { platform: "IG", at: "2026-12-01 08:01", reach: 24 });
+  const u = U.unify([ig], [p]);
+  assert.equal(u.rows.length, 1); assert.equal(u.rows[0].byTime, true); assert.equal(u.rows[0].source, "API＋CSV");
+  assert.equal(U.enrich([p], u.rows)[0].category, "鳥事四起");
+  assert.equal(U.unify([ig], [p, { ...p, key: "IG|t2" }]).rows.filter((x) => x.pending).length, 2);
+  assert.equal(U.unify([ig], [{ ...p, format: "其他" }]).rows.length, 2);
+  assert.equal(U.unify([{ ...ig, exactTime: undefined }], [p]).rows.length, 2);
+});
+t("同文案的 FB／IG 互相帶入集數", () => {
+  const cap = "《鳥事四起》AI也想離職 本來想靠 AI 提高工作效率 結果";
+  const u = U.unify([make("f", "FB", `🐱 ${cap} https://x.tw/?utm_content=ep10_reel`), make("g", "IG", cap)], []);
+  assert.deepEqual(u.rows.map((x) => x.episode), ["EP10", "EP10"]);
+});
+t("追蹤啟用前就過期的時點不算缺失", () => {
+  const old = make("a"); const b = make("b"); R.applyCapture(b, m(5), at(73), "meta_api");
+  const c = make("c"); c.publishedAt = at(48).toISOString(); // 24H 目標 72h，期限 108h
+  const iss = (now) => U.qualityIssues({ reels: { a: old, b, c }, lastSync: null }, [], [], S.emptyStore(), now).find((i) => i.id === "snapshots")?.title ?? "";
+  assert.ok(iss(at(80)).length === 0, iss(at(80)));
+  assert.ok(iss(at(110)).includes("缺失 2 個"), iss(at(110))); // a 的 72H、c 的 24H
+});
 console.log(process.exitCode ? `有檢查失敗（通過 ${n}）` : `check-unified ${n} 項 PASS`);

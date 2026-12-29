@@ -50,10 +50,10 @@ Register-ScheduledTask -TaskName "Cutepoint週報上傳" -Action (New-ScheduledT
 2. 換成長效權杖後取得**粉專存取權杖**（Access Token Debugger 確認到期日為「永不」）。
 3. Vercel 環境變數新增 `META_PAGE_ACCESS_TOKEN`（勾 Sensitive；舊名 `META_PAGE_TOKEN` 仍可用），另可設 `META_PAGE_ID`、`META_IG_USER_ID`（純數字；沒設會自動查），**設定後要重新部署才生效**。權杖不要放進程式、對話或截圖。
 4. 後台「24H／72H 追蹤」按「立即同步」，確認 FB、IG 影片都有出現。
-5. Windows 排程（每天 12:00；當時電腦沒開，開機後補跑）：
+5. Windows 排程（每小時；沒有到期快照就直接結束，不呼叫 Meta、不寫儲存）：
 ```
 $s = "D:\cowork files\projects\03_萌點3D列印官網\Cutepoint\scripts\sync-reels.mjs"
-Register-ScheduledTask -Force -TaskName "Cutepoint短影音快照" -Action (New-ScheduledTaskAction -Execute "node.exe" -Argument "`"$s`"") -Trigger (New-ScheduledTaskTrigger -Daily -At 12:00) -Settings (New-ScheduledTaskSettingsSet -StartWhenAvailable)
+Register-ScheduledTask -Force -TaskName "Cutepoint短影音快照" -Action (New-ScheduledTaskAction -Execute "node.exe" -Argument "`"$s`"") -Trigger (New-ScheduledTaskTrigger -Once -At (Get-Date).Date.AddMinutes(10) -RepetitionInterval (New-TimeSpan -Hours 1)) -Settings (New-ScheduledTaskSettingsSet -StartWhenAvailable)
 ```
 紀錄在 `週報/同步紀錄.log`。
 
@@ -99,3 +99,14 @@ Register-ScheduledTask -Force -TaskName "Cutepoint短影音快照" -Action (New-
 **同步**：`sync-reels.mjs` 先抓影片快照、再抓留言（每天 12:00）。每次讀 FB 貼文、FB Reels、IG 各一頁（25 篇、各 50 則），並多讀一頁舊貼文直到補完。不用 Webhooks（需應用程式上線、進階存取權、商家驗證）。
 
 **資料**：存 private Blob `social/leads.json`（另留上一版 `leads.prev.json`）。不存留言者姓名，只存帳號 ID 雜湊。「刪除這筆資料」後不會再抓回；原平台刪掉的留言不會自動同步刪除，需在後台手動刪。
+
+## 2026-12-29 數據問題修正（與上文衝突時以本節為準）
+- **FB 發布時間**：`created_time` 是上傳時間，排程影片會差數小時到數天。改讀 `status.publishing_phase`（`publish_status`、`publish_time`）。讀不到就沿用舊值，且不做時間配對。
+- **排程中／草稿**：不抓成效、不列入統計與提醒，公開後自動開始。
+- 發布時間更正時，既有快照依實際擷取時間重新歸位；對不上時點的移到「更正紀錄」，數字不刪。
+- **播放量 0 卻有觀看時間**：不再鎖成快照，下次重試。
+- **CSV 配對**：沒有貼文 ID 時，用同平台＋公開時間配對（先同一分鐘，再 ±2 分鐘，且雙方都唯一）；其餘仍「待確認」。
+- **集數**：同一文案的 FB／IG 其中一邊有集數，另一邊自動帶入。
+- **缺失**：追蹤啟用前就過期的時點不列入；過期的不回填。
+- **GA4 缺日**：已過處理期且之後有資料 → 改為一般說明，不算警告。
+- **每小時排程**：沒有到期快照且 20 小時內同步過就跳過；留言只在有實際同步時一起抓。

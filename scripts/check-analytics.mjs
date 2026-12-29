@@ -457,4 +457,13 @@ t("貼文統計：中位數、樣本不足、發布未滿 7 天不納入時段�
   assert.equal(g.median, (111 / 83 * 100 + 60 / 83 * 100) / 2);
 });
 
+{
+  const day = (d, users) => ({ date: `202612${d}`, users, views: users });
+  const mk = (trend) => ({ timeZone: "Asia/Taipei", period: { days: 7 }, trend, trendGaDays: trend.filter((x) => x.users !== null).length, totals: { calc: { events: 1, users: 1 }, inquiry: { events: 0 } }, funnel: { calcPageSessions: 0 }, hosts: [], utmQuality: { socialSessions: 0, noCampaign: 0, inconsistent: [] }, backendInquiries: 0 });
+  const ids = (t) => buildHealth(mk(t), { apiStatus: "ok", today: "2026-12-29", csvLastImport: "2026-12-27" }).map((x) => `${x.id}:${x.level}`);
+  const w = (n) => [22, 23, 24, 25, 26, 27, 28].map((d) => day(d, n.includes(d) ? null : 2));
+  assert.deepEqual(ids(w([26])), ["ga_days_quiet:info"]); // 之後有資料 → 不是故障
+  assert.deepEqual(ids(w([28])), ["ga_days_missing:warn"]);
+  assert.deepEqual(ids(w([26, 27, 28])), ["ga_days_missing:warn"]);
+}
 console.log(process.exitCode ? `\n有檢查失敗（通過 ${passed}）` : `✓ ${passed} 項檢查全部通過`);

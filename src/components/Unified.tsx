@@ -46,7 +46,7 @@ function Item({ x, setCategory, now }: { x: Row; setCategory: SetCategory; now: 
       <div className="mt-2 rounded-2xl bg-gray-50 p-3 space-y-2 text-[11px]">
         <p className="break-words">{x.title}</p>
         <p className="text-brand-muted">
-          來源：{x.source}
+          來源：{x.source}{x.byTime && "（依發布時間配對）"}
           {x.reel?.latest && `｜API 擷取 ${new Date(x.reel.latest.at).toLocaleString("zh-TW", { timeZone: "Asia/Taipei", hour12: false })}`}
           {x.post && `｜CSV 資料日期 ${x.post.date}`}
           {x.url && <> ｜<a className="underline" href={x.url} target="_blank" rel="noreferrer">開啟貼文</a></>}

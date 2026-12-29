@@ -13,7 +13,7 @@ import { Experiments, IssueList, SeriesPanel, UnifiedList, type SetCategory } fr
 import { emptyReelStore, type ReelStore } from "@/lib/reels";
 import Leads, { postInfo, unreadPlatforms, useLeads } from "@/components/Leads";
 import { cards, leadWeekly } from "@/lib/leads";
-import { qualityIssues, smartText, smartWeekly, unify } from "@/lib/unified";
+import { enrich, qualityIssues, smartText, smartWeekly, unify } from "@/lib/unified";
 import {
   TZ,
   buildHealth,
@@ -441,10 +441,11 @@ function AnalyticsPanel() {
   const v = (n: number) => (noData ? "—" : n.toLocaleString());
 
   const health = buildHealth(data, { apiStatus, lastSuccessAt: resp?.lastSuccessAt, csvLastImport: social.lastImportDate });
-  const periodPosts = social.posts.filter((p) => p.at.slice(0, 10) >= period.start && p.at.slice(0, 10) <= period.end);
-
-  const reelList = Object.values(reelStore.reels);
+  const reelList = Object.values(reelStore.reels).filter((r) => !r.unpublished);
   const { rows, duplicates } = unify(reelList, social.posts);
+  const posts = enrich(social.posts, rows);
+  const periodPosts = posts.filter((p) => p.at.slice(0, 10) >= period.start && p.at.slice(0, 10) <= period.end);
+
   const issues = qualityIssues(reelStore, rows, duplicates, social.store, reelNow);
   const setCategory: SetCategory = async (row, category) => {
     if (row.post) social.setCategory(row.post.key, category);
@@ -471,7 +472,7 @@ function AnalyticsPanel() {
 
   const followers = followersByPlatform(social.store);
   const net = (x: "FB" | "IG") => (followers[x].net === null ? "未提供" : `${followers[x].net! > 0 ? "+" : ""}${followers[x].net}`);
-  const review = reviewReels(social.posts, Object.values(social.store.episodes), today);
+  const review = reviewReels(posts, Object.values(social.store.episodes), today);
 
   const updatedAt = data ? new Date(data.fetchedAt).toLocaleString("zh-TW", { hour12: false, timeZone: TZ }) : null;
 

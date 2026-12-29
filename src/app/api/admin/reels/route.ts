@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { isAuthed } from "@/lib/adminAuth";
 import { metaReady } from "@/lib/metaReels";
 import { privateStoreReady } from "@/lib/privateStore";
-import { applyCapture, correct, dueWindows, emptyMetrics, METRICS, WINDOWS, type Metrics, type Tags, type Win } from "@/lib/reels";
+import { applyCapture, abnormal, correct, dueWindows, emptyMetrics, METRICS, WINDOWS, type Metrics, type Tags, type Win } from "@/lib/reels";
 import { loadReels, saveReels } from "@/lib/reelStore";
 
 export const dynamic = "force-dynamic";
@@ -73,6 +73,7 @@ export async function POST(request: Request) {
       } else if (body.action === "manual") {
         const metrics = parseMetrics(body.metrics);
         if (metrics.views === null) throw new Error("請至少填播放量");
+        if (abnormal(metrics)) throw new Error("播放量 0 卻有觀看時間，請確認數字");
         if (!dueWindows(r, now).length) throw new Error("現在不在可擷取時間內（滿時點後 36 小時內，且尚無快照）");
         applyCapture(r, metrics, now, "manual");
       } else if (body.action === "correct" && Object.hasOwn(WINDOWS, body.window)) {

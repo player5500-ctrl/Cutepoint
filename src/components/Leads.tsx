@@ -204,7 +204,7 @@ export default function Leads({ api, reels }: { api: LeadsApi; reels: Reel[] }) 
       <div className={`${box} p-5 space-y-2 text-xs font-bold text-brand-dark`}>
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="space-y-1">
-            <p className="font-black">自動同步：每天 12:00（由店內電腦排程執行，電腦需開機）</p>
+            <p className="font-black">自動同步：跟著短影音快照排程執行（每天至少一次，電腦需開機）</p>
             {(["FB", "IG"] as const).map((p) => {
               const x = store.sync[p];
               return (

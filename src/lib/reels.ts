@@ -63,6 +63,8 @@ export interface Reel {
   audit: { at: string; window: Win; before: Metrics; after: Metrics; note: string }[];
   // 不追蹤：不再向 Meta 查詢、不顯示失敗、不列入排行與週摘要；已存的資料保留，可恢復
   ignored?: boolean;
+  unpublished?: boolean; // 排程中或草稿：還沒公開，不抓成效、不列入統計
+  exactTime?: boolean; // publishedAt 已確認是「公開時間」（FB 的 created_time 其實是上傳時間）
 }
 
 export interface ReelStore {
@@ -79,14 +81,38 @@ export interface VideoInfo {
   url: string;
   title: string;
   lengthSec: number | null;
+  unpublished?: boolean;
+  exactTime?: boolean;
 }
 
-export function upsertVideo(store: ReelStore, v: VideoInfo): Reel {
+/** 發布時間更正（FB 排程影片原本記成上傳時間）：快照依實際擷取時間重新歸位；對不上任何時點的移到更正紀錄，不刪數字 */
+function rebase(r: Reel, publishedAt: string, now: Date) {
+  const old = Object.entries(r.snapshots) as [Win, Snapshot][];
+  r.publishedAt = publishedAt;
+  r.snapshots = {};
+  r.errors = {};
+  r.audit = [...r.audit];
+  for (const [from, s] of old.sort((a, b) => a[1].capturedAt.localeCompare(b[1].capturedAt))) {
+    const at = new Date(s.capturedAt);
+    const w = abnormal(s.metrics) ? undefined : (Object.keys(WINDOWS) as Win[]).find((x) => !r.snapshots[x] && offsetMin(r, x, at) >= 0 && offsetMin(r, x, at) <= LATE_LIMIT_MIN);
+    if (w) r.snapshots[w] = { ...s, targetAt: targetAt(r, w), offsetMin: offsetMin(r, w, at) };
+    if (w !== from) r.audit.push({ at: now.toISOString(), window: from, before: s.metrics, after: emptyMetrics(), note: w ? `發布時間更正，改列為 ${WIN_LABEL[w]}` : "發布時間更正，擷取時間不屬於任何時點" });
+  }
+  if (r.latest && r.latest.at < publishedAt) r.latest = null; // 公開前的數字不算成效
+}
+
+export function upsertVideo(store: ReelStore, v: VideoInfo, now = new Date()): Reel {
   const id = `${v.platform}:${v.videoId}`;
   const old = store.reels[id];
   const next: Reel = old
     ? { ...old, url: v.url || old.url, title: v.title || old.title, lengthSec: v.lengthSec ?? old.lengthSec }
     : { id, ...v, publishedAt: new Date(v.publishedAt).toISOString(), tags: emptyTags(), snapshots: {}, latest: null, errors: {}, audit: [] };
+  next.unpublished = v.unpublished || undefined;
+  if (v.exactTime) {
+    next.exactTime = true;
+    const at = new Date(v.publishedAt).toISOString();
+    if (Math.abs(Date.parse(at) - Date.parse(next.publishedAt)) > 60_000) rebase(next, at, now);
+  }
   store.reels[id] = next;
   return next;
 }
@@ -96,15 +122,15 @@ const offsetMin = (r: Reel, w: Win, now: Date) => Math.floor((now.getTime() - Da
 
 /** 目前可以擷取快照的時段（尚未有快照、已到目標時間、未超過寬限） */
 export function dueWindows(r: Reel, now: Date): Win[] {
-  if (r.ignored) return [];
+  if (r.ignored || r.unpublished) return [];
   return (Object.keys(WINDOWS) as Win[]).filter((w) => {
     const m = offsetMin(r, w, now);
     return !r.snapshots[w] && m >= 0 && m <= LATE_LIMIT_MIN;
   });
 }
 
-// 播放量是必要指標：沒拿到就當失敗，下次重試
-const usable = (m: Metrics) => m.views !== null;
+// 播放量是必要指標：沒拿到、或與觀看時間矛盾（0 次播放卻有觀看時間）就當失敗，下次重試，不鎖成快照
+export const usable = (m: Metrics) => m.views !== null && !abnormal(m);
 
 /** 寫入一次成功的擷取：快照只建立一次、永不覆蓋；最新累計缺值沿用前次，不補 0 */
 export function applyCapture(r: Reel, metrics: Metrics, now: Date, source: Snapshot["source"]): Win[] {
@@ -148,6 +174,7 @@ export function statusOf(r: Reel, w: Win, now: Date): Status {
   const s = r.snapshots[w];
   if (s) return quality(s);
   if (r.ignored) return "ignored";
+  if (r.unpublished) return "pending";
   const m = now.getTime() - Date.parse(targetAt(r, w));
   if (m < 0) return "pending";
   if (m > LATE_LIMIT_MIN * 60_000) return "missing";
@@ -198,10 +225,24 @@ export function planTargets(reels: Reel[], now: Date, manual: boolean, limit = S
   const age = (iso: string) => now.getTime() - Date.parse(iso);
   const stale = (manual ? 1 : 20) * 3600_000; // 快取：剛抓過的不重抓
   return reels
-    .filter((r) => !r.ignored)
+    .filter((r) => !r.ignored && !r.unpublished)
     .filter((r) => dueWindows(r, now).length || (age(r.publishedAt) <= RECENT_DAYS * 86400_000 && (!r.latest || age(r.latest.at) > stale)) || (!r.latest && age(r.publishedAt) <= 30 * 86400_000))
     .sort((a, b) => dueWindows(b, now).length - dueWindows(a, now).length || b.publishedAt.localeCompare(a.publishedAt))
     .slice(0, limit);
+}
+
+/** 每小時排程用：沒有到期快照、20 小時內也更新過影片清單 → 這次不用做事（不呼叫 Meta、不寫儲存） */
+export const nothingDue = (s: ReelStore, now: Date) =>
+  !!s.lastSync && now.getTime() - Date.parse(s.lastSync.at) < 20 * 3600_000 && !Object.values(s.reels).some((r) => dueWindows(r, now).length);
+
+/** Meta 影片 status → 是否公開與公開時間；沒有提供就回空物件，沿用 created_time */
+export function publishInfo(status: unknown): { publishedAt?: string; unpublished?: boolean } {
+  const p = (status as { publishing_phase?: { publish_status?: unknown; publish_time?: unknown } } | null)?.publishing_phase;
+  if (!p) return {};
+  const t = p.publish_time;
+  const ms = typeof t === "number" || /^\d+$/.test(String(t ?? "")) ? Number(t) * 1000 : Date.parse(String(t ?? ""));
+  const state = String(p.publish_status ?? "").toLowerCase();
+  return { ...(ms > 0 ? { publishedAt: new Date(ms).toISOString() } : {}), ...(state && state !== "published" ? { unpublished: true } : {}) };
 }
 
 /** 限流後的退避：1、2、4、8 小時（上限） */

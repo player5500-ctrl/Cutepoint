@@ -3,7 +3,7 @@
 //           META_PAGE_ID、META_IG_USER_ID（沒設定時由權杖自動查出）。
 import { createHash } from "crypto";
 import type { Incoming } from "@/lib/leads";
-import { classify, num, parseFb, parseIg, type ErrKind, type Metrics, type VideoInfo } from "@/lib/reels";
+import { classify, num, parseFb, parseIg, publishInfo, type ErrKind, type Metrics, type VideoInfo } from "@/lib/reels";
 
 const VERSION = process.env.META_API_VERSION || "v25.0";
 // 只有本機測試可以改 API 位址
@@ -84,16 +84,24 @@ export interface ListError {
 }
 
 async function fbList(page: string, limit: number): Promise<VideoInfo[]> {
-  const fb = await graph(`${page}/video_reels?fields=id,description,created_time,permalink_url,length&limit=${limit}`);
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  return (fb.data ?? []).map((m: any) => ({
+  // created_time 是上傳時間；排程影片的公開時間與狀態在 status.publishing_phase
+  const path = (extra: string) => `${page}/video_reels?fields=id,description,created_time,permalink_url,length${extra}&limit=${limit}`;
+  const fb = await graph(path(",status")).catch((e) => {
+    if (kindOf(e) !== "unsupported") throw e;
+    return graph(path(""));
+  });
+  /* eslint-disable @typescript-eslint/no-explicit-any */
+  return (fb.data ?? []).map((m: any) => ({ m, p: publishInfo(m.status) })).map(({ m, p }: { m: any; p: ReturnType<typeof publishInfo> }) => ({
     platform: "FB" as const,
     videoId: String(m.id),
-    publishedAt: m.created_time,
+    publishedAt: p.publishedAt ?? m.created_time,
+    exactTime: !!p.publishedAt,
+    unpublished: p.unpublished,
     url: m.permalink_url ? new URL(m.permalink_url, "https://www.facebook.com").href : "",
     title: String(m.description ?? "").slice(0, 500),
     lengthSec: num(m.length),
   }));
+  /* eslint-enable @typescript-eslint/no-explicit-any */
 }
 async function igList(ig: string, limit: number): Promise<VideoInfo[]> {
   const list = await graph(`${ig}/media?fields=id,media_product_type,timestamp,permalink,caption&limit=${limit}`);
@@ -101,7 +109,7 @@ async function igList(ig: string, limit: number): Promise<VideoInfo[]> {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     .filter((m: any) => m.media_product_type === "REELS")
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    .map((m: any) => ({ platform: "IG" as const, videoId: String(m.id), publishedAt: m.timestamp, url: m.permalink ?? "", title: String(m.caption ?? "").slice(0, 500), lengthSec: null }));
+    .map((m: any) => ({ platform: "IG" as const, videoId: String(m.id), publishedAt: m.timestamp, exactTime: true, url: m.permalink ?? "", title: String(m.caption ?? "").slice(0, 500), lengthSec: null }));
 }
 
 const asListError = (platform: "FB" | "IG", e: unknown): ListError => ({ platform, kind: kindOf(e), message: scrub((e as Error).message) });
@@ -240,6 +248,7 @@ export async function checkMeta(): Promise<MetaCheck> {
     if (reels[0]) {
       const id = encodeURIComponent(reels[0].videoId);
       out.fb.metrics = describe(values(await graph(`${id}/video_insights`)));
+      out.fb.metrics.push(`公開時間 ${reels.filter((r) => r.exactTime).length}/${reels.length} 支、未公開 ${reels.filter((r) => r.unpublished).length} 支`);
       // 觸及的替代指標：改從「貼文」層級測一次（只在測試連線時做，不影響同步）
       try {
         const raw = String((await graph(`${id}?fields=post_id`)).post_id ?? "");

@@ -128,4 +128,33 @@ t("不追蹤：不擷取、不算失敗、不進排行，恢復後照常", () =>
   a.ignored = false; assert.equal(R.ranking([a], "IG", "h24").length, 1);
   b.ignored = false; assert.deepEqual(R.dueWindows(b, at(25)), ["h24"]);
 });
+t("Meta 公開狀態與時間", () => {
+  const f = (publish_status, publish_time) => R.publishInfo({ publishing_phase: { status: "complete", publish_status, publish_time } });
+  assert.deepEqual(f("published", 1764547200), { publishedAt: "2025-12-01T00:00:00.000Z" });
+  assert.deepEqual(f("scheduled", "2026-12-31T04:00:00+0000"), { publishedAt: "2026-12-31T04:00:00.000Z", unpublished: true });
+  assert.deepEqual(f("draft"), { unpublished: true }); assert.deepEqual(R.publishInfo(undefined), {}); assert.deepEqual(f("published"), {});
+});
+t("排程影片：公開前不抓、不排行；公開時間更正後快照重新歸位且留紀錄", () => {
+  const s = R.emptyReelStore(); const r0 = make(s, "FB", "9");
+  R.applyCapture(r0, m(184), at(100), "meta_api"); assert.ok(r0.snapshots.h72);
+  const info = { platform: "FB", videoId: "9", url: "", title: "t", lengthSec: null, exactTime: true };
+  const a = R.upsertVideo(s, { ...info, publishedAt: at(70).toISOString() }, at(101));
+  assert.equal(a.snapshots.h24.metrics.views, 184); assert.equal(a.snapshots.h72, undefined); assert.equal(R.actualHours(a, "h24"), 30);
+  assert.equal(a.audit.length, 1); assert.equal(a.audit[0].before.views, 184);
+  assert.equal(R.upsertVideo(s, { ...info, publishedAt: at(70).toISOString() }, at(102)).audit.length, 1); // 重複同步不重複記
+  const b = R.upsertVideo(s, { ...info, publishedAt: at(300).toISOString(), unpublished: true }, at(103));
+  assert.deepEqual(b.snapshots, {}); assert.equal(b.latest, null); assert.equal(b.audit.length, 2);
+  assert.deepEqual(R.planTargets([b], at(330), true), []); assert.equal(R.statusOf(b, "h24", at(330)), "pending");
+  const c = R.upsertVideo(s, { ...info, publishedAt: at(300).toISOString() }, at(325));
+  assert.deepEqual(R.dueWindows(c, at(325)), ["h24"]);
+});
+t("播放 0 卻有觀看時間：不鎖成快照，下次重試", () => {
+  const r = make(); assert.deepEqual(R.applyCapture(r, m(0, { totalWatchSec: 19 }), at(24), "meta_api"), []);
+  assert.equal(R.applyCapture(r, m(12), at(25), "meta_api").length, 1);
+});
+t("每小時排程：沒有到期就跳過；有到期或清單太舊才做", () => {
+  const s = R.emptyReelStore(); make(s); assert.equal(R.nothingDue(s, at(1)), false);
+  s.lastSync = { at: at(10).toISOString(), ok: true, message: "" };
+  assert.equal(R.nothingDue(s, at(20)), true); assert.equal(R.nothingDue(s, at(24)), false); assert.equal(R.nothingDue(s, at(31)), false);
+});
 console.log(process.exitCode ? `有檢查失敗（通過 ${n}）` : `check-reels ${n} 項 PASS`);
