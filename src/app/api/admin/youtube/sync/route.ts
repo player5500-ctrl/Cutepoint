@@ -84,9 +84,15 @@ async function run(manual: boolean) {
         const m = all!.get(v.id);
         if (m) v.lifetime = { from: first, to: store.dataThrough || today, at, metrics: m, final: false };
       }
-      const kindRows = await step("內容類型", () => yt.kinds(first, today));
-      const kinds = kindsOf(kindRows ?? []);
-      for (const v of videos) v.kind = kinds.get(v.id) ?? v.kind;
+      // 內容類型一支一支問，問到就不再問；還沒有的（新片分析未更新）輪流問，每次最多 25 支
+      const unknown = videos.filter((v) => v.kind === "UNKNOWN").sort((a, b) => (a.kindAt ?? "").localeCompare(b.kindAt ?? ""));
+      for (const v of unknown.slice(0, 25)) {
+        if (Date.now() - started > 25_000) break;
+        const rows = await step("內容類型", () => yt.kind(v.id, pacificDay(new Date(v.publishedAt)), today));
+        if (!rows) break;
+        v.kind = kindsOf(rows).get(v.id) ?? v.kind;
+        v.kindAt = at;
+      }
       // 函式上限 60 秒：留時間寫入，沒查完的下次繼續
       for (const { v, w, from, to } of reportsDue(store, now)) {
         if (Date.now() - started > 35_000) break;

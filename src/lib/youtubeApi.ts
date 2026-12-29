@@ -140,7 +140,9 @@ export function ytClient(access: string, renew: () => Promise<string>) {
     async lifetime(startDate: string, endDate: string): Promise<Map<string, YtMetrics>> {
       return new Map((await metricReport({ startDate, endDate, dimensions: "video", sort: "-views", maxResults: "200" })).map((r) => [String(r.video), toMetrics(r)]));
     },
-    kinds: (startDate: string, endDate: string) => report({ startDate, endDate, dimensions: "video,creatorContentType", metrics: "views", sort: "-views", maxResults: "200" }),
+    // 實測（2026-12-29）：「video,creatorContentType」一次查全部會被拒絕（400），文件雖有列；只能一支一支問
+    kind: async (id: string, startDate: string, endDate: string) =>
+      (await report({ startDate, endDate, dimensions: "creatorContentType", metrics: "views", filters: `video==${id}` })).map((r) => ({ ...r, video: id })),
     async window(id: string, startDate: string, endDate: string): Promise<YtMetrics | null> {
       const rows = await metricReport({ startDate, endDate, filters: `video==${id}` });
       return rows.length ? toMetrics(rows[0]) : null;

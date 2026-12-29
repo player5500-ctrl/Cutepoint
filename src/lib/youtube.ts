@@ -35,6 +35,7 @@ export interface YtVideo {
   thumb: string;
   lengthSec: number | null;
   kind: YtKind;
+  kindAt?: string; // 上次向 YouTube 問內容類型的時間（還沒問到的輪流問）
   privacy: string;
   metaAt: string; // 標題、縮圖等最後更新
   latest: { at: string; stats: YtStats } | null;
