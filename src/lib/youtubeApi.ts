@@ -42,7 +42,7 @@ async function http(url: string, init: RequestInit): Promise<any> {
   const e = json.error;
   const reason = typeof e === "string" ? e : [e?.errors?.[0]?.reason, e?.status, ...(e?.details ?? []).map((d: { reason?: string }) => d.reason)].filter(Boolean).join(",");
   const message = String(typeof e === "string" ? json.error_description ?? e : e?.message ?? "");
-  throw new YtError(classifyYt(res.status, reason, message), `${res.status} ${reason || message}`.slice(0, 120), res.status, /quotaExceeded|dailyLimit/i.test(reason));
+  throw new YtError(classifyYt(res.status, reason, message), `${res.status} ${[reason, message].filter(Boolean).join(" ")}`.slice(0, 160), res.status, /quotaExceeded|dailyLimit/i.test(reason));
 }
 
 export function authUrl(redirectUri: string, state: string) {
@@ -85,16 +85,18 @@ export function ytClient(access: string, renew: () => Promise<string>) {
   const report = async (q: Record<string, string>) => reportRows(await get(`${URLS.reports}?${new URLSearchParams({ ids: "channel==MINE", ...q })}`));
 
   // 某個指標不支援時整個請求會失敗（400）→ 退回只查基本指標，其餘顯示「暫無資料」
-  let optional = true;
+  // 依報表種類分開記：影片排行不支援不代表單支影片也不支援
+  const basicOnly = new Set<string>();
   const BASIC = ["views", "averageViewDuration", "likes", "comments", "shares", "subscribersGained", "subscribersLost"];
   const metricReport = async (q: Record<string, string>) => {
-    if (optional) {
+    const type = q.dimensions ?? "";
+    if (!basicOnly.has(type)) {
       try {
         return await report({ ...q, metrics: YT_METRICS.map(([k]) => k).join(",") });
       } catch (e) {
         if ((e as YtError).status !== 400) throw e;
         const rows = await report({ ...q, metrics: BASIC.join(",") });
-        optional = false;
+        basicOnly.add(type);
         return rows;
       }
     }

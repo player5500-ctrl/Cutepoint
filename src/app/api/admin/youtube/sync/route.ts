@@ -44,6 +44,17 @@ async function run(manual: boolean) {
   let calls = () => 0;
   let error: YtError | null = null;
   let videosOk = false;
+  // YouTube 不接受某一種報表（400）時只跳過那一種，其餘照常；授權、配額等問題才整個停下
+  const unsupported: string[] = [];
+  const step = async <T,>(name: string, fn: () => Promise<T>): Promise<T | undefined> => {
+    try {
+      return await fn();
+    } catch (e) {
+      if (!(e instanceof YtError) || e.kind !== "other" || e.status !== 400) throw e;
+      unsupported.push(`${name} ${e.message.split("｜")[1] ?? ""}`);
+      return undefined;
+    }
+  };
   try {
     const refresh = unseal(auth.box);
     if (!refresh) throw new YtError("auth");
@@ -66,27 +77,33 @@ async function run(manual: boolean) {
       const today = pacificDay(now);
       const first = pacificDay(new Date(Math.min(...videos.map((v) => Date.parse(v.publishedAt)))));
       const at = now.toISOString();
-      const through = await yt.dataThrough(pacificDay(new Date(now.getTime() - 14 * 86400_000)), today);
-      if (through > store.dataThrough) store.dataThrough = through;
-      const all = await yt.lifetime(first, today);
-      for (const v of videos) {
-        const m = all.get(v.id);
+      const through = await step("每日報表", () => yt.dataThrough(pacificDay(new Date(now.getTime() - 14 * 86400_000)), today));
+      if (through && through > store.dataThrough) store.dataThrough = through;
+      const all = await step("影片累計", () => yt.lifetime(first, today));
+      for (const v of all ? videos : []) {
+        const m = all!.get(v.id);
         if (m) v.lifetime = { from: first, to: store.dataThrough || today, at, metrics: m, final: false };
       }
-      const kinds = kindsOf(await yt.kinds(first, today));
+      const kindRows = await step("內容類型", () => yt.kinds(first, today));
+      const kinds = kindsOf(kindRows ?? []);
       for (const v of videos) v.kind = kinds.get(v.id) ?? v.kind;
       // 函式上限 60 秒：留時間寫入，沒查完的下次繼續
       for (const { v, w, from, to } of reportsDue(store, now)) {
         if (Date.now() - started > 35_000) break;
-        const m = await yt.window(v.id, from, to);
+        const m = await step("單支影片日報", () => yt.window(v.id, from, to));
+        if (m === undefined) break;
         const giveUp = now.getTime() - Date.parse(`${to}T00:00:00Z`) > 8 * 86400_000;
         if (m || giveUp) v.daily[w] = { from, to, at, metrics: m ?? emptyYtMetrics(), final: true };
       }
       for (const v of retentionDue(store, now)) {
         if (Date.now() - started > 45_000) break;
-        v.retention = { at, points: await yt.retention(v.id, pacificDay(new Date(v.publishedAt)), today) };
+        const points = await step("觀眾續看率", () => yt.retention(v.id, pacificDay(new Date(v.publishedAt)), today));
+        if (!points) break;
+        v.retention = { at, points };
       }
-      store.analyticsAt = at;
+      // 有報表沒查成就不記完成時間，下次同步再試
+      if (!unsupported.length) store.analyticsAt = at;
+      else throw new YtError("other", unsupported.join("；"), 400);
     }
   } catch (e) {
     error = e instanceof YtError ? e : new YtError("other");
@@ -105,11 +122,12 @@ async function run(manual: boolean) {
   store.lastSync = {
     at: now.toISOString(), ok: !error, kind: error?.kind, retryAfter, count,
     okAt: videosOk ? now.toISOString() : store.lastSync?.okAt,
-    message: error ? `${error.message}${videosOk ? "（影片與觀看數已更新，分析指標未完成）" : ""}` : `影片 ${count} 支、新快照 ${snapshots}、API 呼叫 ${calls()} 次`,
+    message: error ? error.message.replace(/(?=｜|$)/, videosOk ? "（影片與觀看數已更新，分析指標未完成）" : "") : `影片 ${count} 支、新快照 ${snapshots}、API 呼叫 ${calls()} 次`,
   };
   // 同步途中若已解除連接或換頻道，不能把舊資料寫回去
   if ((await loadAuth())?.id !== auth.id) return NextResponse.json({ error: "授權已變更，請重新同步" }, { status: 409 });
   await saveYt(store);
-  if (error) console.error("YouTube sync:", error.kind);
+  // 只記錯誤類別與 Google 回覆的原因（已遮蔽權杖），方便排查
+  if (error) console.error("YouTube sync:", error.kind, error.message.split("｜")[1] ?? "");
   return NextResponse.json({ videos: count, snapshots, calls: calls(), errors: error ? [error.message] : [] });
 }

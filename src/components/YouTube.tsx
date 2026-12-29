@@ -126,6 +126,7 @@ export function YouTubeConnection({ api }: { api: YouTubeApi }) {
         <p role="alert" className={expired ? "rounded-xl bg-red-50 border border-red-200 text-red-700 p-2 font-black" : "text-amber-700"}>
           ⚠ {s.message.split("｜")[0]}{s.retryAfter && Date.parse(s.retryAfter) > api.now.getTime() ? `（${tw(s.retryAfter)} 後重試）` : ""}
           {expired && data.purgeAt && `。${tw(data.purgeAt)} 前沒有重新授權，已存的 YouTube 數據會依政策刪除。`}
+          {s.message.includes("｜") && <span className="block text-xs font-normal opacity-80 break-all">YouTube 回覆：{s.message.split("｜").slice(1).join("｜")}</span>}
         </p>
       )}
       {!connected && s?.message && <p role="alert" className="text-amber-700">⚠ {s.message}</p>}
