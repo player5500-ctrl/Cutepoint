@@ -36,8 +36,22 @@ try {
     log(`快照失敗｜${e.message}`);
     process.exitCode = 1;
   }
-  const leads = skipped ? null : await post("/api/admin/leads/sync");
-  if (leads) log(`新留言 ${leads.added}${leads.errors?.length ? `｜${leads.errors.join("；")}` : ""}`);
+  try {
+    const leads = skipped ? null : await post("/api/admin/leads/sync");
+    if (leads) log(`新留言 ${leads.added}${leads.errors?.length ? `｜${leads.errors.join("；")}` : ""}`);
+  } catch (e) {
+    log(`留言失敗｜${e.message}`);
+    process.exitCode = 1;
+  }
+  // YouTube 獨立執行：尚未連接或沒有到期時伺服器會直接略過
+  try {
+    const yt = await post("/api/admin/youtube/sync");
+    if (!yt.skipped) log(`YouTube 影片 ${yt.videos}｜新快照 ${yt.snapshots}${yt.errors?.length ? `｜${yt.errors.join("；")}` : ""}`);
+    if (yt.errors?.length) process.exitCode = 1;
+  } catch (e) {
+    log(`YouTube 失敗｜${e.message}`);
+    process.exitCode = 1;
+  }
 } catch (e) {
   log(`失敗｜${e.message}`);
   process.exitCode = 1;

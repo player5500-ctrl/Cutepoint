@@ -191,13 +191,14 @@ function ReelCard({ r, now, act }: { r: Reel; now: Date; act: (body: object) => 
   );
 }
 
-export default function ReelTracker() {
+export default function ReelTracker({ platform = "" }: { platform?: Platform | "" }) {
   const [store, setStore] = useState<ReelStore | null>(null);
   const [ready, setReady] = useState(true);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [now, setNow] = useState(() => new Date());
-  const [f, setF] = useState(emptyFilters);
+  const [filters, setF] = useState(emptyFilters);
+  const f = { ...filters, platform }; // 平台由分頁上方的共用切換決定
   const [win, setWin] = useState<Win>("h24");
   const [withLate, setWithLate] = useState(false);
   const [limit, setLimit] = useState(10);
@@ -330,7 +331,6 @@ export default function ReelTracker() {
       <details className={`${box} text-xs font-semibold`}>
         <summary className="cursor-pointer">篩選條件</summary>
         <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 mt-2">
-        {select("platform", "平台", [["FB", "Facebook"], ["IG", "Instagram"]])}
         {(["from", "to"] as const).map((k) => (
           <label key={k} className="text-[11px]">{k === "from" ? "發布日起" : "發布日迄"}<input className={input} type="date" value={f[k]} onChange={(e) => setF({ ...f, [k]: e.target.value })} /></label>
         ))}

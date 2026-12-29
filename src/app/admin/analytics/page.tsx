@@ -10,6 +10,7 @@ import { BestTime, EpisodePanel, PlatformCompare, SocialImport, SyncStatus, TopP
 import EpisodeRecords from "@/components/EpisodeRecords";
 import ReelTracker from "@/components/ReelTracker";
 import { Experiments, IssueList, SeriesPanel, UnifiedList, type SetCategory } from "@/components/Unified";
+import { PlatformSwitch, takeYouTubeResult, useYouTube, WorksPanel, YouTubeConnection, youtubeIssues, YouTubeList, YouTubeTracker, type View } from "@/components/YouTube";
 import { emptyReelStore, type ReelStore } from "@/lib/reels";
 import Leads, { postInfo, unreadPlatforms, useLeads } from "@/components/Leads";
 import { cards, leadWeekly } from "@/lib/leads";
@@ -67,7 +68,7 @@ const eventLabels: { [key: string]: string } = {
   user_engagement: "使用者互動",
 };
 
-const TABS = ["經營總覽", "FB／IG 成效", "影片系列分析", "數據檢查與改善", "24H／72H／7天", "社群商機"] as const;
+const TABS = ["經營總覽", "平台成效", "影片系列分析", "數據檢查與改善", "24H／72H／7天", "社群商機"] as const;
 
 const STATUS_TEXT: Record<ApiStatus, string> = {
   ok: "正常",
@@ -434,6 +435,19 @@ function AnalyticsPanel() {
 
   const leads = useLeads(tab === 3 || tab === 5);
 
+  // YouTube：與 FB／IG 分開讀取、分開呈現
+  const youtube = useYouTube();
+  const setYtNotice = youtube.setNotice;
+  const [platform, setPlatform] = useState<View>("");
+  useEffect(() => {
+    const result = takeYouTubeResult();
+    if (!result) return;
+    // 從 Google 授權頁回來：直接打開連接狀態並顯示結果
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setTab(4);
+    setYtNotice(result);
+  }, [setYtNotice]);
+
   const data = resp?.data ?? null;
   const apiStatus: ApiStatus = fetchError && !data ? "error" : resp?.status ?? "error";
   const period = data?.period ?? resp?.period ?? resolvePeriod(range, custom);
@@ -446,7 +460,7 @@ function AnalyticsPanel() {
   const posts = enrich(social.posts, rows);
   const periodPosts = posts.filter((p) => p.at.slice(0, 10) >= period.start && p.at.slice(0, 10) <= period.end);
 
-  const issues = qualityIssues(reelStore, rows, duplicates, social.store, reelNow);
+  const issues = [...youtubeIssues(youtube), ...qualityIssues(reelStore, rows, duplicates, social.store, reelNow)];
   const setCategory: SetCategory = async (row, category) => {
     if (row.post) social.setCategory(row.post.key, category);
     if (!row.reel) return;
@@ -732,8 +746,10 @@ function AnalyticsPanel() {
         </div>
 
         <div role="tabpanel" hidden={tab !== 1} className="space-y-6">
-        <Section n="shorts" title="FB／IG 成效" sub="API 自動同步為主、CSV 為歷史與備援；同一支影片只算一次">
-          <UnifiedList rows={rows} period={period} setCategory={setCategory} now={reelNow} />
+        <Section n="shorts" title="平台成效" sub="各平台原始數據分開呈現，不加總；FB／IG 以 API 為主、CSV 為備援">
+          <PlatformSwitch value={platform} onChange={setPlatform} />
+          {platform !== "YT" && <UnifiedList rows={rows} period={period} setCategory={setCategory} now={reelNow} platform={platform} />}
+          {(platform === "" || platform === "YT") && <YouTubeList api={youtube} period={period} />}
           <details className="bg-white rounded-3xl border border-brand-border shadow-sm">
             <summary className="px-5 py-3 text-xs font-extrabold text-brand-dark cursor-pointer">CSV 匯入（歷史資料／備援）</summary>
             <div className="p-2 sm:p-3"><SocialImport api={social} /></div>
@@ -754,6 +770,8 @@ function AnalyticsPanel() {
         <div role="tabpanel" hidden={tab !== 2} className="space-y-6">
         <Section n="bird" title="影片系列分析" sub="鳥事四起／鳥有歪理／3D商品影片，依系列與集數整理">
           <SeriesPanel rows={rows} setCategory={setCategory} now={reelNow} />
+          <h3 className="text-sm font-black text-brand-dark pt-2">跨平台作品對照（Facebook／Instagram／YouTube）</h3>
+          <WorksPanel rows={rows} api={youtube} />
           <PostHelper />
           <details className="bg-white rounded-3xl border border-brand-border shadow-sm">
             <summary className="px-5 py-3 text-xs font-extrabold text-brand-muted cursor-pointer">進階：手動產生 UTM 網址</summary>
@@ -774,8 +792,11 @@ function AnalyticsPanel() {
         <div role="tabpanel" hidden={tab !== 4}>
           {tab === 4 && (
             <div className="space-y-4">
-              <ReelTracker />
-              <Experiments store={reelStore} social={social} />
+              <YouTubeConnection api={youtube} />
+              <PlatformSwitch value={platform} onChange={setPlatform} />
+              {(platform === "" || platform === "YT") && <YouTubeTracker api={youtube} />}
+              {platform !== "YT" && <ReelTracker platform={platform} />}
+              {platform !== "YT" && <Experiments store={reelStore} social={social} />}
             </div>
           )}
         </div>

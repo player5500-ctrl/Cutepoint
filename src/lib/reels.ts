@@ -183,7 +183,7 @@ export function correct(r: Reel, w: Win, metrics: Metrics, note: string, now: Da
 // ---------- 快照品質：依實際擷取時間與目標時間的差距 ----------
 export type Quality = "standard" | "delayed" | "reference";
 export const QUALITY_LABEL: Record<Quality, string> = { standard: "標準快照", delayed: "延遲快照", reference: "僅供參考" };
-export const quality = (s: Snapshot): Quality => (!s.qualified || s.offsetMin > 360 ? "reference" : s.offsetMin > 120 ? "delayed" : "standard");
+export const quality = (s: Pick<Snapshot, "qualified" | "offsetMin">): Quality => (!s.qualified || s.offsetMin > 360 ? "reference" : s.offsetMin > 120 ? "delayed" : "standard");
 // 明顯異常（沒有播放卻有觀看時間）不列入排行
 export const abnormal = (m: Metrics) => m.views === 0 && ((m.avgWatchSec ?? 0) > 0 || (m.totalWatchSec ?? 0) > 0);
 

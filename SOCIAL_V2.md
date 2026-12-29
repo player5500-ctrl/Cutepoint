@@ -110,3 +110,8 @@ Register-ScheduledTask -Force -TaskName "Cutepoint短影音快照" -Action (New-
 - **缺失**：追蹤啟用前就過期的時點不列入；過期的不回填。
 - **GA4 缺日**：已過處理期且之後有資料 → 改為一般說明，不算警告。
 - **每小時排程**：沒有到期快照且 20 小時內同步過就跳過；留言只在有實際同步時一起抓。
+## YouTube（2026-12-29）
+設定步驟、環境變數與驗收見 `docs/YOUTUBE.md`。
+- 分頁「24H／72H／7天」最上方連接頻道；「平台成效」與追蹤頁可切換 全部／Facebook／Instagram／YouTube；「影片系列分析」有跨平台作品對照。
+- FB／IG 的資料檔、同步與規則沒有變動；YouTube 用獨立檔案與獨立同步鎖。
+- `sync-reels.mjs` 最後會呼叫 `/api/admin/youtube/sync`；沒連接或沒到期會直接略過，不用另建排程。

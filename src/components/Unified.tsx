@@ -71,8 +71,7 @@ function Item({ x, setCategory, now }: { x: Row; setCategory: SetCategory; now: 
   );
 }
 
-export function UnifiedList({ rows, period, setCategory, now }: { rows: Row[]; period: Period; setCategory: SetCategory; now: Date }) {
-  const [platform, setPlatform] = useState<Platform | "">("");
+export function UnifiedList({ rows, period, setCategory, now, platform }: { rows: Row[]; period: Period; setCategory: SetCategory; now: Date; platform: Platform | "" }) {
   const [series, setSeries] = useState<Category | "">("");
   const [all, setAll] = useState(false);
   const [limit, setLimit] = useState(10);
@@ -80,9 +79,6 @@ export function UnifiedList({ rows, period, setCategory, now }: { rows: Row[]; p
   return (
     <div className={box}>
       <div className="flex flex-wrap items-center gap-2 mb-2">
-        <select aria-label="平台" className={input} value={platform} onChange={(e) => setPlatform(e.target.value as Platform | "")}>
-          <option value="">全部平台</option><option>FB</option><option>IG</option>
-        </select>
         <select aria-label="系列" className={input} value={series} onChange={(e) => setSeries(e.target.value as Category | "")}>
           <option value="">全部系列</option>{CATEGORIES.map((c) => <option key={c}>{c}</option>)}
         </select>

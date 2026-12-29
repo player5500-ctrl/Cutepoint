@@ -36,7 +36,8 @@ const bEpisode = (title: string) => {
   const b = /鳥有歪理|鳥生涼言/.test(title) ? /(?<![A-Za-z])B0*(\d{1,3})(?!\d)/.exec(title) : null;
   return b ? `B${b[1].padStart(2, "0")}` : null;
 };
-export const episodeOf = (r: Reel) => r.tags.episode || extractEpisode(r.title) || bEpisode(r.title);
+export const episodeOfText = (title: string) => extractEpisode(title) || bEpisode(title);
+export const episodeOf = (r: Reel) => r.tags.episode || episodeOfText(r.title);
 
 const captionKey = (t: string) => t.replace(/https?:\/\/\S+/g, "").replace(/[^\p{L}\p{N}]/gu, "").slice(0, 20);
 
