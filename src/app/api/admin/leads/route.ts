@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { isAuthed } from "@/lib/adminAuth";
+import { isTestInquiry } from "@/lib/analytics";
 import { LEAD_CATEGORIES, STATUSES, type Lead, type LeadCategory, type LeadStatus, type LeadStore } from "@/lib/leads";
 import { loadLeads, saveLeads } from "@/lib/leadStore";
 import { CATEGORIES } from "@/lib/socialAnalytics";
@@ -16,7 +17,7 @@ function denied(request: Request) {
 // 只回傳統計需要的欄位，不帶詢價人聯絡資料。讀取失敗回 null（畫面顯示「未取得」而不是 0）
 async function inquiryList() {
   try {
-    return (await readInquiries()).map((i) => ({ id: i.id, createdAt: i.createdAt, productType: i.productType ?? "", status: i.status ?? "" }));
+    return (await readInquiries()).filter((i) => !isTestInquiry(i.clientName)).map((i) => ({ id: i.id, createdAt: i.createdAt, productType: i.productType ?? "", status: i.status ?? "" }));
   } catch {
     return null;
   }

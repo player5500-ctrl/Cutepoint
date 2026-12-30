@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { isAuthed } from "@/lib/adminAuth";
+import { isTestInquiry } from "@/lib/analytics";
 import { fetchCutepointAnalytics, gaConfigured, missingGaEnv } from "@/lib/ga4";
 import { resolvePeriod, taipeiDate, weeklyPeriod, type ApiStatus, type CutepointAnalytics } from "@/lib/socialAnalytics";
 import { readInquiries } from "@/app/api/inquiries/route";
@@ -19,12 +20,13 @@ const MIN_REFRESH_MS = 2 * 60 * 1000;
 
 const cache = new Map<string, { data: CutepointAnalytics; cachedAt: number }>();
 
-// 後端「確認成功建立」的詢價單數（以台北日曆日計）；讀不到或在 Vercel 未設定持久儲存 → null
+// 後端「確認成功建立」的詢價單數（以台北日曆日計，不含測試單）；讀不到或在 Vercel 未設定持久儲存 → null
 async function backendInquiryCount(start: string, end: string): Promise<number | null> {
   if (process.env.VERCEL && !process.env.PRIVATE_BLOB_READ_WRITE_TOKEN && !process.env.BLOB_READ_WRITE_TOKEN) return null;
   try {
     const all = await readInquiries();
     return all.filter((q) => {
+      if (isTestInquiry(q.clientName)) return false;
       const t = new Date(q.createdAt);
       if (Number.isNaN(t.getTime())) return false;
       const d = taipeiDate(t);

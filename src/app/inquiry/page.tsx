@@ -3,7 +3,7 @@
 import { useState, useEffect, useRef, Suspense } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import QChan from "@/components/QChan";
-import { safeTrackEvent } from "@/lib/analytics";
+import { isTestInquiry, safeTrackEvent } from "@/lib/analytics";
 import { upload } from "@vercel/blob/client";
 import { fileExt, isAllowedFile, MAX_UPLOAD_BYTES, MAX_UPLOAD_FILES } from "@/lib/uploads";
 
@@ -255,7 +255,7 @@ function InquiryFormContent() {
       }
       
       // 送出詢價成功後才追蹤（僅非個資參數，不含姓名/電話/Email/留言/金額）
-      if (!trackedSubmitRef.current) {
+      if (!trackedSubmitRef.current && !isTestInquiry(name)) {
         trackedSubmitRef.current = true;
         safeTrackEvent("submit_inquiry", {
           product_type: productType,

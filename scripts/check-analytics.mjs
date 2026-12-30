@@ -466,4 +466,9 @@ t("貼文統計：中位數、樣本不足、發布未滿 7 天不納入時段�
   assert.deepEqual(ids(w([28])), ["ga_days_missing:warn"]);
   assert.deepEqual(ids(w([26, 27, 28])), ["ga_days_missing:warn"]);
 }
+{
+  const { isTestInquiry } = await import("../src/lib/analytics.ts");
+  for (const n of ["測試員", "手機測試", "test", " Test 2", "TESTER"]) assert.equal(isTestInquiry(n), true, n);
+  for (const n of ["王小明", "Testa", "Contest", "", undefined]) assert.equal(isTestInquiry(n), false, String(n));
+}
 console.log(process.exitCode ? `\n有檢查失敗（通過 ${passed}）` : `✓ ${passed} 項檢查全部通過`);

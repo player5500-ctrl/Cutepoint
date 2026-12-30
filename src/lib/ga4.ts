@@ -80,6 +80,16 @@ const eventIn = (values: string[]): Ga4Filter => ({
   filter: { fieldName: "eventName", inListFilter: { values, caseSensitive: true } },
 });
 
+// 已送進 GA4 的測試單事件無法刪除，只能查詢時排除。僅列「當天後端確認沒有真實詢價」的日期。
+// 2026-12-29：手機測試單 CP-79887。之後的測試單在前台就不送事件，不必再加日期。
+const TEST_INQUIRY_DATES = ["20261229"];
+const notTestInquiry: Ga4Filter = {
+  notExpression: {
+    andGroup: { expressions: [eventIn(["submit_inquiry"]), { filter: { fieldName: "date", inListFilter: { values: TEST_INQUIRY_DATES } } }] },
+  },
+};
+const withEvents = (values: string[]): Ga4Filter => withHostFilter({ andGroup: { expressions: [eventIn(values), notTestInquiry] } });
+
 // 是否已設定 GA4 環境變數（未設定時 API 回報「尚未設定」，不報錯）
 export function gaConfigured(): boolean {
   const { propertyId, clientEmail, privateKey } = getEnv();
@@ -185,14 +195,14 @@ export async function fetchCutepointAnalytics(
       dateRanges,
       dimensions: [{ name: "eventName" }],
       metrics: [{ name: "eventCount" }, { name: "activeUsers" }, { name: "sessions" }],
-      dimensionFilter: withHostFilter(eventIn(eventNames)),
+      dimensionFilter: withEvents(eventNames),
       limit: 20,
     }),
     run({
       dateRanges: prevRanges,
       dimensions: [{ name: "eventName" }],
       metrics: [{ name: "eventCount" }, { name: "activeUsers" }, { name: "sessions" }],
-      dimensionFilter: withHostFilter(eventIn(eventNames)),
+      dimensionFilter: withEvents(eventNames),
       limit: 20,
     }),
     run({
@@ -239,7 +249,7 @@ export async function fetchCutepointAnalytics(
           { name: "eventName" },
         ],
         metrics: [{ name: "eventCount" }, { name: "sessions" }],
-        dimensionFilter: withHostFilter(eventIn(["submit_inquiry", "click_line", "calculate_price"])),
+        dimensionFilter: withEvents(["submit_inquiry", "click_line", "calculate_price"]),
         limit: 2000,
       }),
       run({
@@ -254,7 +264,7 @@ export async function fetchCutepointAnalytics(
         dateRanges,
         dimensions: [{ name: "date" }, { name: "sessionSource" }, { name: "eventName" }],
         metrics: [{ name: "eventCount" }],
-        dimensionFilter: withHostFilter(eventIn(["submit_inquiry", "click_line"])),
+        dimensionFilter: withEvents(["submit_inquiry", "click_line"]),
         orderBys: [{ dimension: { dimensionName: "date" } }],
         limit: 5000,
       }),
@@ -262,7 +272,7 @@ export async function fetchCutepointAnalytics(
         dateRanges,
         dimensions: [{ name: "eventName" }],
         metrics: [{ name: "eventCount" }],
-        dimensionFilter: withHostFilter(),
+        dimensionFilter: withHostFilter(notTestInquiry),
         orderBys: [{ metric: { metricName: "eventCount" }, desc: true }],
         limit: 50,
       }),
@@ -282,7 +292,7 @@ export async function fetchCutepointAnalytics(
       run({
         dateRanges,
         metrics: [{ name: "sessions" }],
-        dimensionFilter: withHostFilter(eventIn(["click_line", "submit_inquiry"])),
+        dimensionFilter: withEvents(["click_line", "submit_inquiry"]),
       }),
       // 查核用：所有網域（不篩選），看得到哪些被排除
       run({

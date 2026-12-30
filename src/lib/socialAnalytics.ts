@@ -924,7 +924,7 @@ export function buildHealth(a: CutepointAnalytics | null, ctx: HealthContext): H
       out.push({ id: "calc_dup", level: "warn", title: "試算事件可能異常重複", detail: `平均每位試算者 ${(c.events / c.users).toFixed(1)} 次（每換一組規格記一次，超過 20 次才提醒），請用 GA4 DebugView 確認。` });
     }
     if (a.backendInquiries !== null && a.backendInquiries !== a.totals.inquiry.events) {
-      out.push({ id: "inquiry_mismatch", level: "warn", title: "詢價事件與後端紀錄不一致", detail: `GA4 submit_inquiry ${a.totals.inquiry.events} 筆；後端詢價單 ${a.backendInquiries} 筆。可能原因：測試單、廣告攔截器、重複送出。` });
+      out.push({ id: "inquiry_mismatch", level: "warn", title: "詢價事件與後端紀錄不一致", detail: `GA4 submit_inquiry ${a.totals.inquiry.events} 筆；後端詢價單 ${a.backendInquiries} 筆。可能原因：廣告攔截器、重複送出，或詢價單已刪除（稱呼含「測試」的測試單兩邊都不計）。` });
     }
   }
   if (ctx.csvLastImport === null) {

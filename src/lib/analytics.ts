@@ -9,6 +9,9 @@ export const GA_ID = process.env.NEXT_PUBLIC_GA_ID_CUTEPOINT ?? "";
 
 type Params = Record<string, unknown>;
 
+// 測試單：稱呼含「測試」，或整個稱呼就是 test／tester／testing（可加數字）。照常建立與寄通知，但不列入任何統計
+export const isTestInquiry = (clientName: unknown): boolean => /測試|^\s*test(er|ing)?\s*\d*\s*$/i.test(String(clientName ?? ""));
+
 // 禁止送往 GA4 的個資鍵（子字串比對，大小寫不拘）
 const PII_KEYS = [
   "name", "username", "user_name", "fullname", "full_name",
