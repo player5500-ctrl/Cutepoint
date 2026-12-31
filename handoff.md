@@ -1,9 +1,9 @@
 # handoff｜Cutepoint 官網
 
 ## Current Task（2026-12-31）：AI 市調室預設樣本設定
-- **Status**：本機（雲端複本）完成並測試通過，commit 在 `feature/market-default-sample`。**未 push、未部署；Preview 與正式站未驗收**
+- **Status**：**12/31 已上線**（使用者推 `6a51143` 到 origin/main，Vercel 正式部署「就緒」），正式站唯讀驗收通過；沒有經過 Preview
 - **Completed**：一般市調預設 1,000 人（輸入沒指定也是 1,000）；快速 100 人只在表單手動選；重測／複製／另存都回到 1,000；族群反應不再只取 100 人；毒舌審查（100 位嚴格型）改成結果頁獨立區塊並寫進 PDF／Excel；結果頁、PDF、Excel 都顯示實際人數、目標人數、分析方式；不足 1,000 時顯示實際人數與原因；隨機分組種子固定
-- **Remaining**：使用者 push 分支 → Preview 驗收 → 上線
+- **Remaining**：第一次在正式站實跑 1,000 人市調時，確認耗時與「畫面＝Excel＝PDF」人數一致；有作品關聯影片後確認 24H／72H 顯示
 - **Key Decisions / Reasons**：
   - 不新增資料欄位：人數沿用結果裡原有的 `want／eligible／n／strict.n`，說明文字由 `shortReason()` 即時算，舊紀錄也適用
   - 重測一律回到 1,000 人（符合「100 人只限主動選擇」）；上一版是 100 人時表單會提示，人數不同的兩版只並列、不判高下
@@ -12,17 +12,18 @@
   - `fingerprintText` 改 rules:3，同內容重跑會建立新結果，不沿用舊的
 - **Important Modified Files**：`src/lib/market.ts`、`src/app/api/admin/market/route.ts`、`src/components/{MarketReport,MarketRoom}.tsx`、`src/components/marketPrint.ts`、`scripts/check-market.mjs`、`docs/AI市調室.md`
 - **Validation**（雲端 Linux 複本）：check-market 26 項、`check:analytics`、`tsc --noEmit`、`npm run lint`、`npm run build` PASS；相同人數設定下新舊程式 24 組結果完全相同；最重情境（6 個售價、1,000 人）132 ms；Chromium 桌機 1280／手機 390：樣本流程 42/42（畫面＝API 資料＝Excel＝PDF；V1 資料逐字不變）、單一版本流程 44/44、A/B 另存 18/18（後兩者在千分位格式調整前跑的）
-- **未執行**：Preview、正式站、Vercel 上 1,000 人的實際耗時、實體手機
+- **正式站驗收（12/31，Chrome，只看不存）**：原有 6 個分頁可開；未登入 401；新增表單預設「1,000 人（預設）＋毒舌審查 100 人」，毒舌市調「100 位嚴格型受眾」（都沒送出）；既有紀錄 B05（V3，64 分）與 B01（78.7）照原本的 100 人顯示「實際 100／目標 100」、毒舌審查獨立區塊、三狀態、「原版建議文字」；頁面無橫向溢出
+- **未執行**：正式站實跑 1,000 人（會寫入資料，沒做）、已關聯影片的 24H／72H 顯示（正式站目前沒有已關聯的紀錄）、Preview、實體手機
 - **Risks**：歷史清單與清單匯出沒有人數欄（要看單筆報告）；ChatGPT 流程的人數是「受眾摘要的人數」，不是逐人模擬
-- **Next Step**：`git push origin feature/market-default-sample` → Preview 驗收 → 通過後 `git push origin HEAD:main`
+- **Next Step**：使用者實際跑一筆 1,000 人市調確認；本機有 1 個只改 handoff.md 的 commit 未推，下次推 main 時一起帶上
 - **Pitfalls**：
   - 這個分支包含前一任務還沒推的 handoff commit（`1a1c21f`），推 main 時會一起上去
   - 測試「重測後 V2 是 1,000 人」時，文案含「毛孩」會自動選寵物飼主（444 人）；要驗 1,000 人請用不含受眾關鍵字的文案
-- **Git**：`feature/market-default-sample`，基準 `1a1c21f`（其上游 `533f317` = origin/main）
+- **Git**：`feature/market-default-sample`；origin/main = `6a51143`（12/31 使用者推送）
 
 ---
 # 前一任務：AI 市調室清楚化（第一階段）
-- **Status**：**Preview 驗收通過（12/31）**；使用者已把 `533f317`（含程式 `955ef75`）推到 origin/main，**正式站部署結果與驗收尚未確認**
+- **Status**：Preview 驗收通過（12/31）並已上線；正式站已隨下一個任務一起唯讀驗收（見上）
 - **Completed**：影片結果頁改「劇本預測｜來源」標題＋劇本／成片／成效三狀態、單一主按鈕與一項優先建議；ChatGPT 匯入要 11 項成片齊全、核對 testKey、沒文字不給劇本分；影片建議用語修正；版本並列；關聯時可選實際發布版本；A/B 影片市調可「把某一版另存成單一市調」再關聯（帶入劇本、影片、系列、受眾，原紀錄不動）；A/B 分數表兩個版本時手機不用橫向捲動
 - **Remaining**：正式站唯讀驗收（需使用者登入後台）；本機還有 1 個只改 handoff.md 的 commit 未推
 - **Key Decisions / Reasons**：
