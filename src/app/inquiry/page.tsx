@@ -7,7 +7,9 @@ import { isTestInquiry, safeTrackEvent } from "@/lib/analytics";
 import { upload } from "@vercel/blob/client";
 import { fileExt, isAllowedFile, MAX_UPLOAD_BYTES, MAX_UPLOAD_FILES } from "@/lib/uploads";
 
+// 產品類型與尺寸要涵蓋估價器（calculator）會帶入的值，否則下拉選單會顯示成第一個選項
 const productTypes = [
+  "Q版公仔（寵物/人像）",
   "Q版人像公仔",
   "寵物公仔",
   "角色/AI圖轉公仔",
@@ -16,7 +18,7 @@ const productTypes = [
   "文創模型",
 ];
 
-const sizes = ["4cm", "6cm", "8cm", "10cm", "12cm", "15cm", "18cm"];
+const sizes = ["4cm", "6cm", "7cm", "8cm", "9cm", "10cm", "11cm", "12cm", "13cm", "14cm", "15cm", "18cm"];
 const quantities = ["1 件", "2–5 件", "6–20 件", "20 件以上"];
 const complexities = ["簡單", "一般", "複雜"];
 
