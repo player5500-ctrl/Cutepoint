@@ -1,5 +1,30 @@
 # handoff｜Cutepoint 官網
 
+## Current Task（2026-12-31）：AI 市調室清楚化（第一階段）
+- **Status**：本機（雲端複本）完成並測試通過，commit 在 `feature/market-room-clarity`。**未 push、未部署；Preview 與正式站未驗收**
+- **Completed**：影片結果頁改「劇本預測｜來源」標題＋劇本／成片／成效三狀態、單一主按鈕與一項優先建議；ChatGPT 匯入要 11 項成片齊全、核對 testKey、沒文字不給劇本分；影片建議用語修正；版本並列；關聯時可選實際發布版本
+- **Remaining**：使用者決定是否 push（先看 Preview）→ Preview 驗收 → 合併 main
+- **Key Decisions / Reasons**：
+  - 分數、門檻、舊紀錄不重算（新舊 market.ts 45 組輸入分數相同）；舊紀錄保留原文並標「原版建議文字」
+  - `fingerprintText` 改 rules:2，相同內容重測會建立新版本拿到新用語
+  - 成效只算給 `track.prediction.version`；多版本 A/B 影片市調擋下「新的」影片關聯（沒有欄位記錄哪一版），不改資料結構
+  - 成片不完整時不存 film，缺項寫進該結果的 limits
+- **Important Modified Files**：`src/lib/{market,marketVerify}.ts`、`src/components/{MarketReport,MarketRoom}.tsx`、`src/components/marketPrint.ts`、`src/app/api/admin/market/route.ts`、`scripts/check-market.mjs`、`docs/AI市調室.md`
+- **Validation**（雲端 Linux 複本）：check-market 25 項、`check:analytics`、`tsc --noEmit`、`npm run lint`、`npm run build` PASS；Chromium 桌機 1280／手機 390 流程 44/44（假資料）；非影片結果頁、影片 PDF／Excel 內容另驗 PASS
+- **未執行**：真的用 ChatGPT 看影片、Preview、正式站、實體手機、螢幕報讀器；A/B 頁的並列表只有單元測試與型別檢查，沒有瀏覽器實測
+- **Risks / 後續設計**：
+  - A/B 版本對應需要新欄位（建議 `track.prediction.variant`）；舊追蹤紀錄沒有值，只能標「無法確認」
+  - 已經關聯過的多版本紀錄仍保留，畫面不顯示成效，但「成效驗證」分頁照舊列入
+  - 新評分規則另開版本，先用多集盲測資料分受眾、平台、時間窗驗證
+- **Next Step**：使用者執行 `git push origin feature/market-room-clarity` 看 Preview；驗收通過才 `git push origin HEAD:main`
+- **Pitfalls**：
+  - 工作資料夾目前停在 `feature/market-room-clarity`，**驗收前不要 `git push origin HEAD:main`**（會直接上正式站）
+  - 測試假資料不可給「未滿時間窗」的影片快照，真實同步不會產生
+  - 本機起 `next start` 要 `setsid` 並重導輸入輸出，否則指令卡住
+- **Git**：`feature/market-room-clarity`，基準 `d8e4a32`（origin/main）
+
+---
+# 前一任務：AI 市調室 V1.0
 ## Current Task（2026-12-31）：AI 市調室 V1.0
 - **Status**：開發完成、**12/31 已上線**（`a5ef983`；之後的詢價單修正見下一節），正式站唯讀驗收通過
 - **Completed**：後台新增「AI 市調室」分頁（新增市調／歷史紀錄／成效驗證＋右上角設定）；六種模式；1,000 位合成人物；V1.0／V1.1 評分；重測版本；ChatGPT 複製指令與貼回；Excel 匯入（預覽、差異、防重複）；Excel／PDF 匯出；平台影片關聯、預測鎖定、24H／72H／7天驗證
@@ -18,7 +43,7 @@
 - **正式站驗收（12/31，只看不存）**：原有 6 個分頁正常；未登入 401；5 筆盲測已建立；可選影片 FB 40／IG 32／YT 1；B01～B05 沒有相符的已發布影片
 - **未執行**：真實影片配對後的快照顯示、真正的盲測 Excel、上線後的 FB／IG／YT 實際同步
 - **Risks**：Vercel Blob 進階操作免費額度 2,000 次／月（12/31 已用 388），每次市調約 4 次；規則與價格接受度的參數是假設值，未經真實數據校正；儲存沒有原子鎖
-- **Next Step**：push 後台類別篩選（`git push origin HEAD:main`）→ /admin 驗收；AI 市調室：B01～B05 發布前先貼劇本重測、再加入成效追蹤（預測第一次加入就鎖定；盲測原始紀錄只有 V1.0）
+- **Next Step**：/admin 類別篩選驗收（已推送）；AI 市調室：B01～B05 發布前先貼劇本重測、再加入成效追蹤（預測第一次加入就鎖定；盲測原始紀錄只有 V1.0）
 - **Pitfalls**：
   - 使用者 Chrome 的 WOT 擴充功能會把預覽網址標成惡意網站，要由使用者自行放行
   - `feature/ai-market-room` 以 `cb7c87c` 為基準建立，不含 inquiry／calculator／handoff 的未 commit 修改；工作資料夾已有同一批檔案，**不要直接 checkout 該分支**，上線後用 `git reset feature/ai-market-room`（不加 --hard）對齊
@@ -37,7 +62,7 @@
 - **立體浮雕相片**：使用者 2026-12-31 決定下架；已從印製須知與估價器移除（產品類型、吋數尺寸、專用判斷）
 - **詢價單玻璃罩**：/inquiry 改為產品類型含「公仔」即「玻璃罩：是」，移除 `glass` 網址參數；`tsc`、`eslint`、`next build` PASS；12/31 本機實測 8 種情境送出內容正確（6 種產品、舊網址 glass=true、估價器帶入），攔截送出、未建立真詢價單。**12/31 已上線**（`cb7a048`），正式站驗收通過（6 種產品、舊網址、估價器帶入；只看畫面，未送單）
 - **詢價單下拉選單**（12/31）：補上估價器的產品類型與 7、9、11、13、14cm；`tsc`、`eslint`、`next build` PASS，本機實測估價器 7～15cm 帶入後「畫面顯示＝實際送出」（攔截送出）。**12/31 已上線**（`9573a8e`），正式站以 9cm 驗收通過
-- **後台類別篩選**（12/31）：/admin 補上「Q版公仔（寵物/人像）」；`tsc`、`eslint`、`next build` PASS，本機用假資料實測篩選正確。隨本次 commit 上線，**正式站待驗收**
+- **後台類別篩選**（12/31）：/admin 補上「Q版公仔（寵物/人像）」；`tsc`、`eslint`、`next build` PASS，本機用假資料實測篩選正確。`d8e4a32` 已推送到 origin/main，**正式站待驗收**
 - **Next Step**：使用者 commit＋push（inquiry、calculator、handoff.md）→ 驗收 /inquiry；再決定是否補齊下拉選單
 - **Pitfalls**：Cowork 不能 git push，要從使用者的終端機推；價格有兩份（calculator 的 sizePricing、printing-notes 的 figurePrices），要一起改；電腦端 Cowork 磁碟已滿，建置改用 /tmp
 - **Git**：branch `feature/ga-analytics-v2`，`cb7c87c` = origin/main（本次 handoff.md 驗收紀錄尚未 commit）

@@ -58,6 +58,13 @@ export function actualOf(r: Reel, w: Win, now: Date): Actual {
     },
   };
 }
+/** 單一時間窗的一行摘要；沒有快照就不給數字，0 保留 */
+export function actualLine(a: Actual): string {
+  if (a.state === "等待中") return "待收集";
+  if (a.state === "缺失") return `缺失（${a.note}）`;
+  const c = a.cells;
+  return `播放 ${cellText(c.播放量)}｜分享÷觸及 ${typeof c["分享÷觸及%"] === "number" ? `${c["分享÷觸及%"]}%` : c["分享÷觸及%"]}｜每千次播放分享 ${cellText(c.每千次播放分享數)}`;
+}
 export function ytActualOf(y: YtVideo, w: Win, now: Date, through: string): Actual {
   const st = ytState(y, w, now), s = y.snapshots[w], d = y.daily[w]?.metrics;
   const v = (x: number | null | undefined, fallback: Cell): Cell => x ?? fallback;

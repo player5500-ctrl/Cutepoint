@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { buildPrompt, cleanInput, domainOf, fingerprintText, LEVELS, mainResult, METHOD_LABEL, MODE_LABEL, MODELS, parsePaste, runRule, STAGES, DIMS, type IndexRow, type Project, type Version } from "@/lib/market";
+import { buildPrompt, cleanInput, domainOf, fingerprintText, LEVELS, mainResult, METHOD_LABEL, MODE_LABEL, MODELS, parsePaste, runRule, STAGES, DIMS, FILM_DIMS, type IndexRow, type Project, type Version } from "@/lib/market";
 import { isMarketFile } from "@/lib/marketFiles";
 import { marketGuard } from "@/lib/marketGuard";
 import { addPilots, Busy, DIR, findPilot, isId, loadIndex, loadPersonas, loadProject, locked, pilotDiff, saveIndex, savePersonas, saveProject, sha, type MarketIndex } from "@/lib/marketStore";
@@ -74,7 +74,7 @@ function exportOne(p: Project) {
   const v = p.versions.flatMap((ver) => ver.results.map((r) => ({ ver, r })));
   return writeXlsx([
     { name: "摘要", rows: [["版本", "時間", "方法（非真人調查）", "樣本數", "符合條件", "受眾", "素材版本", "模型", "分數", "決策建議", "最大優勢", "最大問題", "優先改善"], ...v.flatMap(({ ver, r }) => r.variants.map((x) => [`V${ver.no}`, tw(r.at), METHOD_LABEL[r.method], r.n, r.eligible, r.segments.join("、"), x.label, r.model, x.scores[r.model], LEVELS[r.level].text, x.best, x.worst, x.topFix]))] },
-    { name: "各項評分", rows: [["版本", "方法", "素材版本", "項目", "分數"], ...v.flatMap(({ ver, r }) => r.variants.flatMap((x) => [...Object.entries(x.scores).map(([k, s]) => [`V${ver.no}`, METHOD_LABEL[r.method], x.label, `總分 ${k}`, s ?? "未評估"]), ...x.dims.map((d) => [`V${ver.no}`, METHOD_LABEL[r.method], x.label, d.label, d.score ?? "未評估"])]))] },
+    { name: "各項評分", rows: [["版本", "方法", "素材版本", "項目", "分數"], ...v.flatMap(({ ver, r }) => r.variants.flatMap((x) => [...Object.entries(x.scores).map(([k, s]) => [`V${ver.no}`, METHOD_LABEL[r.method], x.label, `總分 ${k}`, s ?? "未評估"]), ...x.dims.map((d) => [`V${ver.no}`, METHOD_LABEL[r.method], x.label, d.label, d.score ?? "未評估"]), ...(x.film ? Object.entries(x.film).map(([k, s]) => [`V${ver.no}`, METHOD_LABEL[r.method], x.label, `成片（ChatGPT 回報，請核對版本）｜${FILM_DIMS.find((d) => d.key === k)?.label ?? k}`, s ?? "未評估"]) : [])]))] },
     { name: "拒絕原因與毒舌", rows: [["版本", "素材版本", "類型", "內容", "比例或改法"], ...v.flatMap(({ ver, r }) => r.variants.flatMap((x) => [...x.rejects.map((y) => [`V${ver.no}`, x.label, "拒絕原因（模擬）", y.reason, `${y.pct}%`]), ...x.roast.map((y) => [`V${ver.no}`, x.label, y.q, y.a, y.fix])]))] },
     { name: "原始輸入", rows: [["版本", "素材版本", "文字", "售價", "檔案"], ...p.versions.flatMap((ver) => ver.input.variants.map((x) => [`V${ver.no}`, x.label, x.text, x.price, x.files.map((f) => f.name).join("、")]))] },
     { name: "方法與限制", rows: [["說明"], ...[...new Set(v.flatMap((x) => x.r.limits))].map((x) => [x])] },
@@ -224,7 +224,9 @@ export async function POST(request: Request) {
         v.results.push(r);
         await saveProject(p, index, `貼回 ChatGPT 結果：「${p.name}」V${v.no}`);
       } else if (body.action === "track") {
-        let v = p.versions[p.versions.length - 1], r = mainResult(v);
+        // 使用者指定實際發布的版本；預測鎖定後不再變動
+        const chosen = p.versions.find((x) => x.no === body.version);
+        let v = chosen ?? p.versions[p.versions.length - 1], r = mainResult(v);
         if (domainOf(v.input) === "product") throw new Bad("只有影片與文案類市調可以加入成效追蹤");
         const pf0 = await platforms();
         const known = new Map(videosOf(Object.values(pf0.reels), pf0.yt).map((x) => [x.key, x.at]));
@@ -237,9 +239,11 @@ export async function POST(request: Request) {
           if (other) throw new Bad(`這支 ${PLATFORM_NAME[pf]} 影片已經關聯到「${other.name}」`);
           links[pf] = k;
         }
+        // 紀錄裡沒有「A/B 哪一版」的欄位，多版本不能綁定成效
+        if (!p.track && domainOf(v.input) === "video" && v.input.variants.length > 1 && Object.keys(links).length) throw new Bad("這筆有多個版本，系統無法記錄發布的是哪一版。請用「複製」把實際發布的那一版另建一筆短影音市調再關聯");
         // 影片已發布：改用發布前最後一次的結果；沒有的話仍保存，但驗證時會標示「不能算預測」
         const cut = Object.values(links).map((k) => known.get(k!) ?? "9999").sort()[0] ?? "9999";
-        const early = p.versions.flatMap((x) => x.results.map((y) => ({ x, y }))).filter(({ x, y }) => y.at < cut && domainOf(x.input) === domainOf(v.input)).at(-1);
+        const early = p.versions.flatMap((x) => x.results.map((y) => ({ x, y }))).filter(({ x, y }) => y.at < cut && (chosen ? x.no === chosen.no : domainOf(x.input) === domainOf(v.input))).at(-1);
         if (early && r.at >= cut) { v = early.x; r = early.y; }
         // 預測只在第一次加入追蹤時存下，之後改配對、重測或貼回結果都不會變
         p.track = p.track ? { ...p.track, links } : { at: new Date().toISOString(), links, prediction: { at: r.at, version: v.no, resultId: r.id, method: r.method, scores: r.variants[r.pick].scores, dims: Object.fromEntries((DIMS[domainOf(v.input)]).map((d) => [d.key, r.variants[r.pick].dims.find((x) => x.key === d.key)?.score ?? null])) } };

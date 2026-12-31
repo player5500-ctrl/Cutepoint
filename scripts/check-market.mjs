@@ -197,4 +197,67 @@ await t("付費守門：未開啟或超過上限一律不准", () => {
   assert.equal(M.canSpend(log, 0.2, { paid: true, daily: 1, monthly: 9 }, now), false);
   assert.equal(M.canSpend(log, 0.2, { paid: true, daily: 9, monthly: 1 }, now), false);
 });
+const dimsAll = (n) => Object.fromEntries(M.VIDEO_DIMS.map((d) => [d.key, n]));
+const film11 = () => Object.fromEntries(M.FILM_DIMS.map((d) => [d.key, 70]));
+const mp4 = { path: "v1", name: "C.mp4", kind: "video", size: 1, seconds: 9.6 };
+const version = async (i, no = 1) => ({ no, at: "", input: i, fingerprint: "", results: [await M.runRule(i, opt)] });
+await t("A：歷史規則分只在劇本；未評估成片、未發布成效是空值不是 0", async () => {
+  const p = M.pilotProject("B05", "x", 64, "2026-12-31T00:00:00Z", "s");
+  const st = M.videoStatus(p, p.versions[0], 0);
+  assert.equal(p.versions[0].results[0].score, 64);
+  assert.deepEqual([st.film, st.link, st.next], [null, "none", "addVideo"]);
+});
+await t("B：只有 MP4 不給規則分；沒附影片拒採成片分；缺欄、越界、錯版不覆蓋；A/B 分開", async () => {
+  const only = input({ mode: "video", variants: [{ text: "", files: [mp4] }] });
+  assert.equal((await M.runRule(only, opt)).score, null);
+  const paste = (i, raw, extra = {}) => M.parsePaste(JSON.stringify({ testKey: M.testKey(i), ...extra, variants: raw }), i, null, opt);
+  const text = input({ mode: "video", variants: [{ text: GOOD }] });
+  const r = paste(text, [{ dims: dimsAll(80), videoAnalyzed: true, film: film11() }]);
+  assert.ok(r.variants[0].film === undefined && r.limits.some((x) => x.includes("沒有附影片")));
+  const mp4only = paste(only, [{ dims: dimsAll(90), videoAnalyzed: true, film: film11() }]);
+  assert.ok(mp4only.score === null && mp4only.variants[0].film.voice === 70);
+  const ab = input({ mode: "ab", abKind: "完整影片", variants: [{ label: "A", text: GOOD, files: [mp4] }, { label: "B", text: BAD }] });
+  const both = paste(ab, [{ label: "A", dims: dimsAll(80), videoAnalyzed: true, film: film11() }, { label: "B", dims: dimsAll(60) }]);
+  assert.ok(M.filmComplete(both.variants[0].film) && !both.variants[1].film);
+  const v = await version(input({ mode: "video", variants: [{ text: GOOD, files: [mp4] }] }));
+  v.results.push(paste(v.input, [{ dims: dimsAll(80), videoAnalyzed: true, film: film11() }]));
+  const short = film11(); delete short.voice;
+  const miss = paste(v.input, [{ dims: dimsAll(80), videoAnalyzed: true, film: short }]);
+  assert.ok(!miss.variants[0].film && miss.limits.some((x) => x.includes("配音自然度")));
+  v.results.push(miss);
+  assert.equal(M.filmOf(v).voice, 70);
+  assert.throws(() => paste(v.input, [{ dims: dimsAll(80), videoAnalyzed: true, film: { ...film11(), lip: 101 } }]), /0～100/);
+  assert.throws(() => paste(v.input, [{ dims: dimsAll(80) }], { testKey: "old" }), /testKey/);
+  assert.throws(() => paste(ab, [{ label: "B", dims: dimsAll(1) }, { label: "A", dims: dimsAll(1) }]), /名稱不符/);
+  assert.ok(M.buildPrompt(v.input, people.slice(0, 10)).includes(M.testKey(v.input)));
+});
+await t("C：關鍵字沒命中不斷言沒有反轉；影片建議不建議片尾預告", async () => {
+  for (const text of ["四隻鳥今天好安靜……完了！牠們又在幹嘛？！", "承重牆可以拆嗎？"]) {
+    const r = await M.runRule(input({ mode: "video", series: "鳥有歪理", seconds: 8, variants: [{ text }] }), opt);
+    const all = JSON.stringify([r.variants[0], r.checks]);
+    assert.ok(all.includes("文字規則未辨識反轉") && !/找不到反轉|沒有反轉|第 [\d.]+ 秒|結尾用固定台詞/.test(all), text);
+    assert.ok(all.includes("可在貼文補上分享對象") && all.includes("片尾不用加"), text);
+  }
+});
+await t("D：成效只屬於指定版本；未滿 72 小時待收集；真零值保留", async () => {
+  const c = await version(input({ mode: "video", variants: [{ text: GOOD, seconds: 9.6 }] }), 1);
+  const c2 = await version(input({ mode: "video", variants: [{ text: GOOD }] }), 2);
+  const p = { track: { at: "", links: { FB: "FB:2" }, prediction: { version: 2 } } };
+  assert.deepEqual([M.videoStatus(p, c, 0).link, M.videoStatus(p, c2, 0).link], ["other", "linked"]);
+  const ab = await version(input({ mode: "ab", abKind: "完整影片", variants: [{ label: "C", text: GOOD }, { label: "C2", text: BAD }] }), 2);
+  assert.equal(M.videoStatus(p, ab, 0).link, "ambiguous");
+  const young = reel("2", 2, { h24: { views: 0, shares: 0, reach: 0 } });
+  assert.equal(V.actualLine(V.actualOf(young, "h72", NOW)), "待收集");
+  assert.equal(V.actualLine(V.actualOf(young, "h24", NOW)), "播放 0｜分享÷觸及 未提供｜每千次播放分享 未提供");
+});
+await t("版本受眾不同時列出差異", async () => {
+  const a = await version(input({ mode: "video", variants: [{ text: BAD }] }), 1);
+  const b = await version(input({ mode: "video", plan: "full", variants: [{ text: GOOD }] }), 2);
+  assert.ok(M.diffVersions(a, b).differs.some((x) => x.startsWith("受眾")));
+  // 只有其中一版多了 ChatGPT 結果時，仍以規則對規則比較
+  const c = await version(input({ mode: "video", variants: [{ text: GOOD }] }), 3);
+  const d = await version(input({ mode: "video", variants: [{ text: BAD }] }), 4);
+  d.results.push({ ...d.results[0], method: "ai_group" });
+  assert.deepEqual(M.diffVersions(c, d).differs, []);
+});
 console.log(`check-market ${n} 項 ${process.exitCode ? "有失敗" : "PASS"}`);
