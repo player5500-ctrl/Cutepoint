@@ -246,6 +246,9 @@ await t("D：成效只屬於指定版本；未滿 72 小時待收集；真零值
   assert.deepEqual([M.videoStatus(p, c, 0).link, M.videoStatus(p, c2, 0).link], ["other", "linked"]);
   const ab = await version(input({ mode: "ab", abKind: "完整影片", variants: [{ label: "C", text: GOOD }, { label: "C2", text: BAD }] }), 2);
   assert.equal(M.videoStatus(p, ab, 0).link, "ambiguous");
+  // 另存成單一市調：其中一版可以獨立成短影音市調，成效就能歸屬
+  const one = await version(input({ ...ab.input, mode: "video", variants: [ab.input.variants[1]] }), 2);
+  assert.equal(M.videoStatus(p, one, 0).link, "linked");
   const young = reel("2", 2, { h24: { views: 0, shares: 0, reach: 0 } });
   assert.equal(V.actualLine(V.actualOf(young, "h72", NOW)), "待收集");
   assert.equal(V.actualLine(V.actualOf(young, "h24", NOW)), "播放 0｜分享÷觸及 未提供｜每千次播放分享 未提供");

@@ -33,7 +33,7 @@ function Facts({ cols }: { cols: { name: string; v: Version; k: number }[] }) {
   );
 }
 
-function TrackPanel({ p, home, version, save }: { p: Project; home: Home; version: number; save: (links: Record<string, string>, version: number) => Promise<void> }) {
+function TrackPanel({ p, home, version, save, extra }: { p: Project; home: Home; version: number; save: (links: Record<string, string>, version: number) => Promise<void>; extra: ReactNode }) {
   const [no, setNo] = useState(p.track?.prediction.version ?? version);
   const multi = (p.versions.find((x) => x.no === no)?.input.variants.length ?? 1) > 1 && domainOf(p.versions[0].input) === "video";
   const [links, setLinks] = useState<Record<string, string>>({ ...(p.track?.links ?? {}) });
@@ -44,7 +44,7 @@ function TrackPanel({ p, home, version, save }: { p: Project; home: Home; versio
       <h4 className="text-sm font-black">成效追蹤：選擇對應的平台影片</h4>
       <p className="text-brand-muted">還沒發布就先不選，直接儲存；發布並同步後再回來配對。同一作品三個平台各選一支。</p>
       {!p.track && p.versions.length > 1 && <label className="block font-bold">實際發布的是哪一版？<select className={field} value={no} onChange={(e) => setNo(Number(e.target.value))}>{p.versions.map((y) => <option key={y.no} value={y.no}>V{y.no}　{tw(y.at)}</option>)}</select></label>}
-      {multi && <p className="rounded-xl bg-amber-50 border border-amber-200 p-3 font-bold text-amber-800">這筆有多個版本，系統沒有欄位記錄實際發布的是哪一版。請到歷史紀錄用「複製」，把實際發布的那一版另建一筆短影音市調再關聯。</p>}
+      {multi && <div className="rounded-xl bg-amber-50 border border-amber-200 p-3 font-bold text-amber-800 space-y-2"><p>這筆有多個版本，系統沒有欄位記錄實際發布的是哪一版。請把實際發布的那一版另存成單一市調，再到那一筆關聯影片。劇本與影片會帶過去；成片評估要在新的那筆重新匯入。</p>{extra}</div>}
       {(["FB", "IG", "YT"] as const).map((pf) => {
         const hints = row ? suggestVideos(row, home.videos, pf) : [];
         const opts = home.videos.filter((v) => v.platform === pf);
@@ -67,7 +67,7 @@ function TrackPanel({ p, home, version, save }: { p: Project; home: Home; versio
   );
 }
 
-export default function MarketReport({ id, notice, home, onBack, onChanged, onRetest, onVerify }: { id: string; notice: string; home: Home; onBack: () => void; onChanged: () => void; onRetest: (p: Project, input: Input) => void; onVerify: () => void }) {
+export default function MarketReport({ id, notice, home, onBack, onChanged, onRetest, onVerify, onSplit }: { id: string; notice: string; home: Home; onBack: () => void; onChanged: () => void; onRetest: (p: Project, input: Input) => void; onVerify: () => void; onSplit: (input: Input) => void }) {
   const [work, setWork] = useState<Tracked | null>(null);
   const [workErr, setWorkErr] = useState("");
   const actualRef = useRef<HTMLDivElement>(null);
@@ -121,6 +121,8 @@ export default function MarketReport({ id, notice, home, onBack, onChanged, onRe
     actual: ["查看實際成效", () => actualRef.current?.scrollIntoView({ behavior: "smooth", block: "center" })],
   }[st.next] as [string, () => void];
   const missing = [!st.hasVideo && "同版影片檔", st.hasVideo && !st.film && "成片評估 11 項", st.link !== "linked" && "此版本的平台影片關聯", st.link === "linked" && !work?.videos.some((y) => y.windows.h72.state === "ok") && "72H 快照"].filter(Boolean).join("、");
+  // 多版本無法記錄發布的是哪一版：把其中一版帶到新的單一市調（原紀錄不動）
+  const split = isVideo && v.input.variants.length > 1 ? <div className="flex flex-col sm:flex-row flex-wrap gap-2">{v.input.variants.map((y) => <button key={y.label} type="button" className={btn} onClick={() => onSplit({ ...v.input, mode: "video", split: false, auto: false, name: `${p.name}｜${y.label}`.slice(0, 80), variants: [{ ...y, label: MODE_LABEL.video }] })}>把「{y.label}」另存成單一市調</button>)}</div> : null;
   const act = async (body: object, ok: string) => { setErr(""); try { const j = await call("", { id: p.id, ...body }); setP(j.project); setMsg(ok); onChanged(); return true; } catch (e) { setErr((e as Error).message); return false; } };
   const toggle = (t: typeof panel) => setPanel(panel === t ? "" : t);
   const copy = async (text: string, ok: string) => { try { await navigator.clipboard.writeText(text); setMsg(ok); } catch { setMsg("瀏覽器不允許自動複製，請從下方文字框手動複製。"); } };
@@ -220,7 +222,7 @@ export default function MarketReport({ id, notice, home, onBack, onChanged, onRe
       </section>}
 
       {panel === "fix" && <div className={`${box} p-4 sm:p-5 space-y-2 text-sm font-semibold text-brand-dark`}><h4 className="font-black">改善建議（依影響大小排序）</h4>{x.fixes.length ? <><ol className="list-decimal pl-5 space-y-1">{x.fixes.map((f) => <li key={f}>{f}</li>)}</ol><button type="button" className={btn} onClick={() => copy(x.fixes.map((f, n) => `${n + 1}. ${f}`).join("\n"), "已複製改善建議。")}>複製</button></> : <p className="text-brand-muted">{seed || level === "none" ? "資料不足，請先補上內容再測一次。" : "規則沒有抓到需要改的項目。可以用 ChatGPT 再檢查一次。"}</p>}</div>}
-      {panel === "track" && <TrackPanel key={v.no} p={p} home={home} version={v.no} save={async (links, version) => { if (await act({ action: "track", links, version }, "已加入成效追蹤，預測已鎖定。到「成效驗證」查看實際數據。")) setPanel(""); }} />}
+      {panel === "track" && <TrackPanel key={v.no} p={p} home={home} version={v.no} extra={split} save={async (links, version) => { if (await act({ action: "track", links, version }, "已加入成效追蹤，預測已鎖定。到「成效驗證」查看實際數據。")) setPanel(""); }} />}
       {panel === "export" && <div className={`${box} p-4 flex flex-wrap items-center gap-2`}><button type="button" className={btn} onClick={() => download(`?id=${p.id}&export=1`, `${p.name}.xlsx`).catch((e) => setErr(e.message))}>匯出 Excel</button><button type="button" className={btn} onClick={() => setErr(printReport(p, v, r))}>匯出 PDF</button><span className="text-[11px] font-semibold text-brand-muted">PDF 會開啟列印視窗，目的地選「另存為 PDF」。</span></div>}
       {panel === "gpt" && (
         <div className={`${box} p-4 sm:p-5 space-y-3 text-xs font-semibold text-brand-dark`}>
@@ -278,7 +280,7 @@ export default function MarketReport({ id, notice, home, onBack, onChanged, onRe
           <Fold title="模擬留言（系統生成，不是真實顧客留言）">{x.comments.length ? <ul className="space-y-2">{x.comments.map((c, n) => <li key={n} className="rounded-xl bg-gray-50 border border-gray-200 p-3"><span className="text-[11px] text-brand-muted">【{r.method === "ai_group" ? "AI 生成" : "規則生成"}】{c.who}</span><span className="block">{c.text}</span></li>)}</ul> : <p className="text-brand-muted">沒有資料。</p>}</Fold>
           <Fold title={`毒舌審查${x.strict && v.input.mode !== "roast" ? `（${x.strict.n} 位嚴格型受眾：${show(x.strict.score)} 分，另外計算）` : ""}`} open={v.input.mode === "roast" || expand}>{x.roast.length ? x.roast.map((y) => <div key={y.q} className="border-b border-brand-border/60 pb-2 last:border-0"><p className="font-black">{y.q}</p><p>{y.a}</p><p className="text-emerald-700">改法：{y.fix}</p></div>) : <p className="text-brand-muted">資料不足，未評估。</p>}</Fold>
           <Fold title="改善建議">{x.fixes.length ? <ol className="list-decimal pl-5">{x.fixes.map((f) => <li key={f}>{f}</li>)}</ol> : <p className="text-brand-muted">沒有抓到需要改的項目。</p>}</Fold>
-          {r.compare && <Fold title="版本比較" open>{isVideo && <><Facts cols={v.input.variants.map((y, n) => ({ name: y.label, v, k: n }))} /><p>哪一版實際發布尚未記錄：A／B 成效無法分版歸屬。缺：實際發布版本的影片關聯與 24H／72H 快照。</p><button type="button" className={btn} onClick={onVerify}>到成效驗證</button></>}<div className="overflow-x-auto"><table className="w-full min-w-[360px]"><thead><tr className="text-left text-brand-muted"><th>項目</th>{r.variants.map((y) => <th key={y.label} className="text-right pl-2">{y.label}</th>)}</tr></thead><tbody><tr className="font-black border-t border-brand-border/60"><td className="py-1.5">總分（{r.model}）</td>{r.variants.map((y) => <td key={y.label} className="text-right pl-2">{show(y.scores[r.model])}</td>)}</tr>{r.compare.diffs.map((d) => <tr key={d.label} className="border-t border-brand-border/60"><td className="py-1.5">{d.label}</td>{d.values.map((n, q) => <td key={q} className="text-right pl-2">{show(n)}</td>)}</tr>)}</tbody></table></div>{([["勝出原因", r.compare.why], ["落敗原因", r.compare.lose], ["其他版本可保留的優點", r.compare.keep]] as const).map(([t, a]) => a.length > 0 && <div key={t}><p className="font-black">{t}</p><ul className="list-disc pl-5">{a.map((y) => <li key={y}>{y}</li>)}</ul></div>)}{r.groups && <p className="text-brand-muted">隨機分組：{Object.entries(r.groups).map(([g, ids]) => `${g} ${ids.length} 人`).join("、")}（名單已保存）</p>}</Fold>}
+          {r.compare && <Fold title="版本比較" open>{isVideo && <><Facts cols={v.input.variants.map((y, n) => ({ name: y.label, v, k: n }))} /><p>哪一版實際發布尚未記錄：A／B 成效無法分版歸屬。要看成效，請把實際發布的那一版另存成單一市調再關聯影片（最好在發布前做，才算發布前預測）。</p>{split}<button type="button" className={btn} onClick={onVerify}>到成效驗證</button></>}<div className="overflow-x-auto"><table className={`w-full ${r.variants.length > 2 ? "min-w-[360px]" : ""}`}><thead><tr className="text-left text-brand-muted"><th>項目</th>{r.variants.map((y) => <th key={y.label} className="text-right pl-2">{y.label}</th>)}</tr></thead><tbody><tr className="font-black border-t border-brand-border/60"><td className="py-1.5">總分（{r.model}）</td>{r.variants.map((y) => <td key={y.label} className="text-right pl-2">{show(y.scores[r.model])}</td>)}</tr>{r.compare.diffs.map((d) => <tr key={d.label} className="border-t border-brand-border/60"><td className="py-1.5">{d.label}</td>{d.values.map((n, q) => <td key={q} className="text-right pl-2">{show(n)}</td>)}</tr>)}</tbody></table></div>{([["勝出原因", r.compare.why], ["落敗原因", r.compare.lose], ["其他版本可保留的優點", r.compare.keep]] as const).map(([t, a]) => a.length > 0 && <div key={t}><p className="font-black">{t}</p><ul className="list-disc pl-5">{a.map((y) => <li key={y}>{y}</li>)}</ul></div>)}{r.groups && <p className="text-brand-muted">隨機分組：{Object.entries(r.groups).map(([g, ids]) => `${g} ${ids.length} 人`).join("、")}（名單已保存）</p>}</Fold>}
           <Fold title="分析方法及限制"><ul className="list-disc pl-5">{r.limits.map((l) => <li key={l}>{l}</li>)}<li>人物資料版本：{r.persona}；評分模型：{r.model}；分析時間：{tw(r.at)}</li></ul></Fold>
           <Fold title="原始內容">{v.input.variants.map((y) => <div key={y.label} className="space-y-2"><p className="font-black">{y.label}{y.price ? `　NT$${y.price.toLocaleString()}` : ""}</p>{y.text && <p className="whitespace-pre-wrap break-words">{y.text}</p>}<div className="flex flex-wrap gap-2">{y.files.map((f) => <PrivateMedia key={f.path} file={f} className={f.kind === "video" ? "w-40 h-28" : undefined} />)}</div></div>)}<p className="text-brand-muted">{MODE_LABEL[v.input.mode]}</p></Fold>
         </div>

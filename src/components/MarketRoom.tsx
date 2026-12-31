@@ -384,7 +384,7 @@ export default function MarketRoom({ episodes, episodePeriod }: { episodes: Epis
       {error && <p role="alert" className="rounded-2xl bg-rose-50 border border-rose-200 p-3 text-xs font-bold text-rose-700">{error} <button type="button" className="underline" onClick={load}>重試</button></p>}
       {home?.platformError && <p className="text-xs font-bold text-amber-700">{home.platformError} 的平台資料讀取失敗，影片清單可能不完整。</p>}
       {!home ? !error && <p className={`${box} p-10 text-center text-xs font-bold text-brand-muted`}>載入中…</p> : gear ? <MarketSettings home={home} reload={load} /> : open ? (
-        <MarketReport key={open} id={open} notice={notice} home={home} onVerify={() => { go(2); window.scrollTo({ top: 0 }); }} onBack={() => setOpen("")} onChanged={load} onRetest={(p, input) => { setDraft({ input: { ...input, auto: false, name: p.name }, parent: { id: p.id, next: p.versions.length + 1 } }); setOpen(""); setTab(0); window.scrollTo({ top: 0 }); }} />
+        <MarketReport key={open} id={open} notice={notice} home={home} onVerify={() => { go(2); window.scrollTo({ top: 0 }); }} onSplit={(input) => { setDraft({ input }); setOpen(""); setTab(0); window.scrollTo({ top: 0 }); }} onBack={() => setOpen("")} onChanged={load} onRetest={(p, input) => { setDraft({ input: { ...input, auto: false, name: p.name }, parent: { id: p.id, next: p.versions.length + 1 } }); setOpen(""); setTab(0); window.scrollTo({ top: 0 }); }} />
       ) : (
         <>
           {tab === 0 && <NewSurvey key={draft?.parent?.id ?? "new"} home={home} draft={draft} setDraft={setDraft} onDone={(id, note) => { setDraft(null); load(); show(id, note); }} />}

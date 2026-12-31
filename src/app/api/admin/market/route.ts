@@ -240,7 +240,7 @@ export async function POST(request: Request) {
           links[pf] = k;
         }
         // 紀錄裡沒有「A/B 哪一版」的欄位，多版本不能綁定成效
-        if (!p.track && domainOf(v.input) === "video" && v.input.variants.length > 1 && Object.keys(links).length) throw new Bad("這筆有多個版本，系統無法記錄發布的是哪一版。請用「複製」把實際發布的那一版另建一筆短影音市調再關聯");
+        if (!p.track && domainOf(v.input) === "video" && v.input.variants.length > 1 && Object.keys(links).length) throw new Bad("這筆有多個版本，系統無法記錄發布的是哪一版。請在結果頁把實際發布的那一版「另存成單一市調」再關聯");
         // 影片已發布：改用發布前最後一次的結果；沒有的話仍保存，但驗證時會標示「不能算預測」
         const cut = Object.values(links).map((k) => known.get(k!) ?? "9999").sort()[0] ?? "9999";
         const early = p.versions.flatMap((x) => x.results.map((y) => ({ x, y }))).filter(({ x, y }) => y.at < cut && (chosen ? x.no === chosen.no : domainOf(x.input) === domainOf(v.input))).at(-1);
