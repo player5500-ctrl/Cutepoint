@@ -59,7 +59,8 @@ await t("六種模式都能執行；結果可重現", async () => {
   };
   for (const [k, c] of Object.entries(cases)) {
     const a = await M.runRule(input(c), opt);
-    assert.equal(a.n, 100, k);
+    assert.equal(a.n, k === "roast" ? 100 : 1000, k); // 一般市調預設 1,000 人；毒舌市調 100 位嚴格型
+    assert.equal((await M.runRule(input({ ...c, plan: "quick" }), opt)).n, 100, k); // 100 人要自己選
     assert.ok(a.score > 0 && a.score <= 100, k);
     assert.deepEqual(await M.runRule(input(c), opt), a, k);
   }
@@ -92,7 +93,8 @@ await t("AB：同一批人、明顯差異有贏家、差異小不硬選、隨機
   assert.ok(same.compare.limited && same.compare.winner === null);
   const s = await run(GOOD, BAD, { split: true });
   const [a, b] = [s.groups.A, s.groups.B];
-  assert.equal(a.length + b.length, 100);
+  assert.equal(a.length + b.length, 1000);
+  assert.deepEqual((await M.runRule(input({ mode: "ab", abKind: "影片劇本", split: true, variants: [{ label: "A", text: GOOD }, { label: "B", text: BAD }] }), { ...opt, id: "another-run" })).groups, s.groups); // 分組種子固定，重跑同一批人
   assert.ok(!a.some((x) => b.includes(x)));
 });
 await t("價格越高接受度不會上升；沒填成本不算毛利；價格不可重複", async () => {
@@ -254,7 +256,7 @@ await t("D：成效只屬於指定版本；未滿 72 小時待收集；真零值
   assert.equal(V.actualLine(V.actualOf(young, "h24", NOW)), "播放 0｜分享÷觸及 未提供｜每千次播放分享 未提供");
 });
 await t("版本受眾不同時列出差異", async () => {
-  const a = await version(input({ mode: "video", variants: [{ text: BAD }] }), 1);
+  const a = await version(input({ mode: "video", plan: "quick", variants: [{ text: BAD }] }), 1);
   const b = await version(input({ mode: "video", plan: "full", variants: [{ text: GOOD }] }), 2);
   assert.ok(M.diffVersions(a, b).differs.some((x) => x.startsWith("受眾")));
   // 只有其中一版多了 ChatGPT 結果時，仍以規則對規則比較
@@ -262,5 +264,35 @@ await t("版本受眾不同時列出差異", async () => {
   const d = await version(input({ mode: "video", variants: [{ text: BAD }] }), 4);
   d.results.push({ ...d.results[0], method: "ai_group" });
   assert.deepEqual(M.diffVersions(c, d).differs, []);
+});
+await t("樣本設定：預設 1,000 人、毒舌審查另跑 100 人、不足時列出實際人數與原因、紀錄不覆蓋", async () => {
+  assert.equal(input({ mode: "video", variants: [{ text: GOOD }] }).plan, "full");
+  assert.equal(input({ mode: "video", plan: "quick", variants: [{ text: GOOD }] }).plan, "quick");
+  assert.deepEqual([M.PLAN_SIZE.full, M.PLAN_SIZE.quick, M.ROAST_SIZE], [1000, 100, 100]);
+  const r = await M.runRule(input({ mode: "video", variants: [{ text: GOOD }] }), opt), x = r.variants[0];
+  assert.deepEqual([r.want, r.eligible, r.n, r.short], [1000, 1000, 1000, false]);
+  // 毒舌審查獨立：100 位嚴格型，分數另計，主分數只來自 1,000 人
+  assert.deepEqual([x.strict.n, x.main.n], [100, 1000]);
+  assert.notEqual(x.strict.score, x.main.score);
+  assert.equal(x.scores[r.model], x.main.score);
+  assert.ok(r.limits.some((l) => l.includes("實際模擬 1,000 位")) && r.limits.some((l) => l.includes("毒舌審查另外用 100 位")) && r.limits.some((l) => l.includes("固定分層抽樣")));
+  // 族群反應不再只取 100 人
+  assert.ok(x.segments.some((s) => s.n > 100) && x.segments.every((s) => s.n === people.filter(P.SEGMENTS.find((g) => g[0] === s.name)[1]).length));
+  // 受眾篩選後不足 1,000：用實際人數，並說明原因
+  const birds = P.inSegments(people, ["養鳥族群"]).length;
+  const b = await M.runRule(input({ mode: "video", auto: false, segments: ["養鳥族群"], variants: [{ text: GOOD }] }), opt);
+  assert.deepEqual([b.want, b.eligible, b.n, b.short], [1000, birds, birds, true]);
+  assert.ok(M.shortReason(b).includes(`只有 ${birds} 人`) && M.shortReason(b).includes("養鳥族群") && b.limits.some((l) => l.includes(`只有 ${birds} 人`)));
+  assert.equal(M.shortReason(r), "");
+  // 舊紀錄（100 人）照原樣呈現，不補說明、不改數字
+  const old = { want: 100, eligible: 1000, n: 100, segments: [P.GENERAL] };
+  assert.equal(M.shortReason(old), "");
+  assert.equal(M.pilotProject("B01", "x", 79.3, "", "s").versions[0].results[0].n, 0);
+  // 同一份人物資料、同樣條件：不同次執行結果完全相同（抽樣固定）
+  const again = await M.runRule(input({ mode: "video", variants: [{ text: GOOD }] }), { ...opt, id: "other", now: "2027-01-01T00:00:00Z" });
+  assert.deepEqual(again.variants, r.variants);
+  // 人物資料庫本身不到 1,000 人
+  const few = await M.runRule(input({ mode: "video", variants: [{ text: GOOD }] }), { ...opt, personas: people.slice(0, 300) });
+  assert.ok(few.n === 300 && M.shortReason(few).startsWith("人物資料庫只有 300 人"));
 });
 console.log(`check-market ${n} 項 ${process.exitCode ? "有失敗" : "PASS"}`);

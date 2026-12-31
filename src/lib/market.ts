@@ -85,7 +85,13 @@ export interface Input {
   variants: Variant[];
   plan: "quick" | "full"; segments: string[]; auto: boolean; split: boolean;
 }
-export const PLAN_SIZE = { quick: 100, full: 1000 } as const;
+export const PLAN_SIZE = { quick: 100, full: 1000 } as const; // 預設 full；quick 只在使用者自己選的時候用
+export const ROAST_SIZE = 100; // 每次另外跑的毒舌審查人數（嚴格型受眾），分數不併入主分數
+export const SAMPLING = "本地規則運算＋固定分層抽樣";
+/** 實際人數少於目標時的原因；人數足夠回空字串。只用已存的欄位，舊紀錄也適用 */
+const num = (n: number) => n.toLocaleString("en-US");
+export const shortReason = (r: Pick<Result, "want" | "eligible" | "n" | "segments">, roast = false) =>
+  !r.want || r.n >= r.want ? "" : `${r.segments.length === 1 && r.segments[0] === GENERAL ? "人物資料庫" : `受眾「${r.segments.join("、")}」篩選後`}${roast ? "的嚴格型受眾" : ""}只有 ${num(r.eligible)} 人，少於目標 ${num(r.want)} 人；沒有為了成本或速度減少人數`;
 export const emptyVariant = (label = "版本 A"): Variant => ({ label, text: "", price: null, files: [] });
 export const domainOf = (i: Pick<Input, "mode" | "abKind" | "roastKind">): Domain =>
   i.mode === "video" ? "video" : i.mode === "copy" ? "copy" : i.mode === "roast" ? i.roastKind : i.mode === "ab" ? AB_KINDS.find((k) => k[0] === i.abKind)?.[1] ?? "copy" : "product";
@@ -130,7 +136,7 @@ export function cleanInput(raw: unknown, isFile: (p: unknown) => boolean): Input
   return {
     mode, abKind, roastKind, variants, name: str(o.name, 80) || MODE_LABEL[mode], series: SERIES.find((s) => s === o.series) ?? "", episode: str(o.episode, 10).toUpperCase(),
     productName: str(o.productName, 80), size: str(o.size, 40), material: str(o.material, 60), leadTime: str(o.leadTime, 40), cost: num(o.cost, 10_000_000, "成本"), seconds: num(o.seconds, 36000, "片長"),
-    plan: o.plan === "full" ? "full" : "quick", segments: segments.length ? segments : [GENERAL], auto: o.auto !== false, split: mode === "ab" && o.split === true,
+    plan: o.plan === "quick" ? "quick" : "full", segments: segments.length ? segments : [GENERAL], auto: o.auto !== false, split: mode === "ab" && o.split === true,
   };
 }
 
@@ -387,7 +393,7 @@ const VOICE: Record<string, [string, string]> = { // 好評、壞評開頭
   送禮需求型: ["可以拿來送人，", "送人有點猶豫，"], 收藏愛好型: ["想收！", "沒有收藏的感覺，"], 社群跟風型: ["這個會紅吧，", "沒什麼話題，"], 高度懷疑型: ["難得沒有踩雷，", "真的假的，"], 低消費意願型: ["看看就好，", "不需要，"],
 };
 
-export function analyzeVariant(input: Input, v: Variant, people: { main: Persona[]; general: Persona[] | null; strict: Persona[]; all: Persona[] }): VariantResult {
+export function analyzeVariant(input: Input, v: Variant, people: { main: Persona[]; general: Persona[] | null; strict: Persona[]; all: Persona[]; want: number }): VariantResult {
   const c = context(input, v);
   const models = modelsOf(c.domain), m = models[0];
   const base = ruleDims(input, v);
@@ -416,7 +422,7 @@ export function analyzeVariant(input: Input, v: Variant, people: { main: Persona
   return {
     label: v.label, scores: Object.fromEntries(models.map((x) => [x.id, weighted(x, main.dims).score])), coverage: weighted(m, main.dims).coverage, dims, main, strict,
     general: people.general ? crowd(run(people.general), keys, m) : null,
-    segments: !scored.length ? [] : SEGMENTS.slice(1).map(([name, f]) => { const g = sample(people.all.filter(f), 100); return { name, n: g.length, score: g.length ? crowd(run(g), keys, m).score : null }; }),
+    segments: !scored.length ? [] : SEGMENTS.slice(1).map(([name, f]) => { const g = sample(people.all.filter(f), people.want); return { name, n: g.length, score: g.length ? crowd(run(g), keys, m).score : null }; }),
     rejects: [...tally].sort((a, b) => b[1] - a[1]).slice(0, 5).map(([reason, n]) => ({ reason, pct: r1((n / people.main.length) * 100) })), comments,
     roast: roastOf(c, dims, strict, topFix), best: top ? `${top.label}：${top.good[0] ?? "相對較好"}` : "", worst: need[0] ? `${need[0].d.label}：${need[0].d.bad[0].text}` : "", topFix,
     fixes: [...new Set(need.flatMap((x) => x.d.bad.filter((b) => b.fix).map((b) => `${x.d.label}｜${b.fix}`)))].slice(0, 8), price: v.price,
@@ -492,17 +498,17 @@ export async function runRule(input: Input, o: RunOptions): Promise<Result> {
   const domain = domainOf(input);
   const roast = input.mode === "roast";
   const pool = inSegments(o.personas, input.segments).filter((p) => !roast || isStrict(p));
-  const want = roast ? 100 : PLAN_SIZE[input.plan];
+  const want = roast ? ROAST_SIZE : PLAN_SIZE[input.plan];
   const main = sample(pool, want);
   const isGeneral = input.segments.includes(GENERAL);
-  // 隨機分組：依人物編號固定雜湊分組，並保存名單
-  const groups = input.split ? Object.fromEntries(input.variants.map((v, i) => [v.label, main.filter((p) => Math.floor(hash01(`${o.id}:${p.id}`) * input.variants.length) === i).map((p) => p.id)])) : undefined;
+  // 隨機分組：依人物編號固定雜湊分組（種子固定，重測時同一個人分到同一組），並保存名單
+  const groups = input.split ? Object.fromEntries(input.variants.map((v, i) => [v.label, main.filter((p) => Math.floor(hash01(`split:${p.id}`) * input.variants.length) === i).map((p) => p.id)])) : undefined;
   if (groups && Object.keys(groups).length < input.variants.length) throw new Error("隨機分組時，每個版本的名稱不能相同");
-  const strictAll = sample(o.personas.filter(isStrict), 100);
+  const strictAll = sample(o.personas.filter(isStrict), ROAST_SIZE);
   const general = isGeneral || roast ? null : sample(o.personas, want);
   await o.stage?.(STAGES[1]);
   const variants: VariantResult[] = [];
-  for (const v of input.variants) variants.push(analyzeVariant(input, v, { main: groups ? main.filter((p) => groups[v.label].includes(p.id)) : main, general, strict: roast ? main : strictAll, all: o.personas }));
+  for (const v of input.variants) variants.push(analyzeVariant(input, v, { main: groups ? main.filter((p) => groups[v.label].includes(p.id)) : main, general, strict: roast ? main : strictAll, all: o.personas, want }));
   await o.stage?.(STAGES[2]);
   const m = modelsOf(domain)[0];
   const byRevenue = input.mode === "price" || (input.mode === "ab" && input.abKind === "商品價格");
@@ -518,7 +524,10 @@ export async function runRule(input: Input, o: RunOptions): Promise<Result> {
     ...(domain === "video" ? [files.some((f) => f.kind === "video") ? "成品影片項目需用 ChatGPT 流程補上。" : "只有劇本文字：這是劇本預測，不是成品影片評分。"] : []),
     ...(domain === "product" ? ["購買意願與價格接受度都是模擬結果，不等於實際成交率。"] : []),
     ...(roast ? ["只用嚴格型受眾，分數會偏低，不能和一般市調的分數互相比較。"] : []),
-    ...(input.plan === "full" ? ["完整市調是 1,000 筆人物資料的規則運算，不是 1,000 次 AI 訪談。"] : []),
+    `實際模擬 ${num(main.length)} 位虛擬消費者（目標 ${num(want)} 位${input.plan === "quick" && !roast ? "，使用者選擇快速市調" : ""}）。這是人物資料的規則運算，不是逐人 AI 訪談。`,
+    ...(main.length < want ? [`${shortReason({ want, eligible: pool.length, n: main.length, segments: input.segments }, roast)}。`] : []),
+    ...(roast ? [] : [`毒舌審查另外用 ${strictAll.length} 位嚴格型受眾計算，分數獨立呈現，不併入主分數。`]),
+    `${SAMPLING}：依人格、年齡等距抽取，同一份人物資料每次抽到同一批人；沒有呼叫付費 AI。人物資料版本 ${o.personaVersion}。`,
     ...(domain === "video" ? [WORDING] : []),
   ];
   const result: Result = {
@@ -677,7 +686,7 @@ export function toRow(p: Project): IndexRow {
   };
 }
 /** 內容指紋的來源字串：名稱不影響結果，所以不列入 */
-export const fingerprintText = (i: Input, persona: string) => JSON.stringify({ ...i, name: "", auto: true, persona, rules: 2 });
+export const fingerprintText = (i: Input, persona: string) => JSON.stringify({ ...i, name: "", auto: true, persona, rules: 3 });
 
 export interface VersionDiff { before: number | null; after: number | null; better: string[]; worse: string[]; still: string[]; note: string; differs: string[] }
 /** 兩個版本的比較條件哪裡不同；有任何一項就不判高下 */

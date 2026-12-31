@@ -8,7 +8,7 @@ import MarketHistory from "@/components/MarketHistory";
 import MarketReport from "@/components/MarketReport";
 import MarketSettings from "@/components/MarketSettings";
 import MarketVerify from "@/components/MarketVerify";
-import { AB_KINDS, domainOf, emptyVariant, episodeFrom, MODES, MODE_LABEL, productType, SERIES, seriesFrom, STAGES, stripTitle, visualKind, type FileRef, type IndexRow, type Input, type Mode, type Project, type Variant } from "@/lib/market";
+import { AB_KINDS, domainOf, emptyVariant, episodeFrom, mainResult, MODES, MODE_LABEL, productType, SERIES, seriesFrom, STAGES, stripTitle, visualKind, type FileRef, type IndexRow, type Input, type Mode, type Project, type Variant } from "@/lib/market";
 import { ACCEPT, DIRECT_MAX, extOf, FILE_TYPES, sizeError } from "@/lib/marketFiles";
 import type { Advice, Video } from "@/lib/marketVerify";
 import { GENERAL, SEGMENTS, suggestSegments } from "@/lib/personas";
@@ -140,9 +140,12 @@ function VariantEditor({ dir, v, set, textLabel, placeholder, price, onError, on
 
 const blankInput = (mode: Mode): Input => ({
   mode, name: "", series: "", episode: "", abKind: AB_KINDS[0][0], roastKind: "video", productName: "", size: "", material: "", leadTime: "", cost: null, seconds: null,
-  variants: mode === "ab" ? [emptyVariant("版本 A"), emptyVariant("版本 B")] : mode === "price" ? [emptyVariant("價格 1"), emptyVariant("價格 2")] : [emptyVariant(MODE_LABEL[mode])], plan: "quick", segments: [GENERAL], auto: true, split: false,
+  variants: mode === "ab" ? [emptyVariant("版本 A"), emptyVariant("版本 B")] : mode === "price" ? [emptyVariant("價格 1"), emptyVariant("價格 2")] : [emptyVariant(MODE_LABEL[mode])], plan: "full", segments: [GENERAL], auto: true, split: false,
 });
-export type Draft = { input: Input; parent?: { id: string; next: number } };
+export type Draft = { input: Input; parent?: { id: string; next: number; want: number } };
+/** 每次新的測試都從 1,000 人開始；100 人要使用者在表單裡自己選 */
+const anew = (input: Input): Input => ({ ...input, plan: "full" });
+const parentOf = (p: Project) => ({ id: p.id, next: p.versions.length + 1, want: mainResult(p.versions[p.versions.length - 1]).want });
 
 function NewSurvey({ home, draft, setDraft, onDone }: { home: Home; draft: Draft | null; setDraft: Dispatch<SetStateAction<Draft | null>>; onDone: (id: string, note: string) => void }) {
   const [stage, setStage] = useState(-1);
@@ -227,6 +230,7 @@ function NewSurvey({ home, draft, setDraft, onDone }: { home: Home; draft: Draft
         <h3 className="text-base font-black text-brand-dark">{MODES.find((m) => m[0] === i.mode)![3]} {MODE_LABEL[i.mode]}{draft!.parent ? `｜修改後重新測試（將建立 V${draft!.parent.next}，原本版本保留）` : ""}</h3>
         <button type="button" className={btn} disabled={busy} onClick={() => { setDraft(null); }}>← 換一種市調</button>
       </div>
+      {draft!.parent?.want === 100 && i.plan === "full" && i.mode !== "roast" && <p className="rounded-2xl bg-sky-50 border border-sky-200 p-3 text-xs font-bold text-sky-800">上一版是 100 人的快速市調，這次預設用 1,000 人。人數不同時，兩版只並列、不判定高下；要和上一版直接比較，請在「更多選項」改選快速市調。</p>}
 
       <fieldset disabled={busy} className={`${box} p-4 sm:p-6 space-y-4`}>
         {!draft!.parent && (
@@ -247,7 +251,7 @@ function NewSurvey({ home, draft, setDraft, onDone }: { home: Home; draft: Draft
                 </label>
               )}
               <label className="text-xs font-bold text-brand-muted">複製既有市調
-                <select className={field} value="" onChange={(e) => call(`?id=${e.target.value}`).then(({ project }: { project: Project }) => { setNamed(true); const x = project.versions[project.versions.length - 1].input; setDraft({ input: { ...x, name: `${project.name}（複製）` } }); }).catch((x) => setError(x.message))}>
+                <select className={field} value="" onChange={(e) => call(`?id=${e.target.value}`).then(({ project }: { project: Project }) => { setNamed(true); const x = project.versions[project.versions.length - 1].input; setDraft({ input: anew({ ...x, name: `${project.name}（複製）` }) }); }).catch((x) => setError(x.message))}>
                   <option value="">選擇市調紀錄</option>
                   {home.rows.filter((r) => !r.archived && !r.seed).map((r) => <option key={r.id} value={r.id}>{MODE_LABEL[r.mode]}｜{r.name}</option>)}
                 </select>
@@ -319,7 +323,7 @@ function NewSurvey({ home, draft, setDraft, onDone }: { home: Home; draft: Draft
         </label>
 
         <details>
-          <summary className="cursor-pointer text-xs font-bold text-brand-muted">更多選項：{i.mode === "roast" ? "100 位嚴格型受眾" : i.plan === "quick" ? "快速 100 人" : "完整 1,000 人"}・{segments.join("、")}{i.auto ? "（自動選擇）" : ""}</summary>
+          <summary className="cursor-pointer text-xs font-bold text-brand-muted">更多選項：{i.mode === "roast" ? "100 位嚴格型受眾" : i.plan === "quick" ? "快速 100 人（手動選擇）＋毒舌審查 100 人" : "1,000 人（預設）＋毒舌審查 100 人"}・{segments.join("、")}{i.auto ? "（自動選擇）" : ""}</summary>
           <div className="pt-3 space-y-4">
             {domain === "product" && (
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
@@ -330,7 +334,7 @@ function NewSurvey({ home, draft, setDraft, onDone }: { home: Home; draft: Draft
             {domain === "video" && <label className="block text-xs font-bold text-brand-muted">預計片長（秒；不填就依字數估計）<input type="number" min={1} className={`${field} !w-40 block`} value={i.seconds ?? ""} onChange={(e) => set({ seconds: e.target.value === "" ? null : Number(e.target.value) })} /></label>}
             {i.mode !== "roast" && (
               <div role="group" aria-label="分析方式" className="grid sm:grid-cols-2 gap-2">
-                {([["quick", "快速市調", "100 位固定受眾，適合日常篩選"], ["full", "完整市調", "1,000 位受眾，用規則運算，免費"]] as const).map(([k, l, s]) => <button key={k} type="button" aria-pressed={i.plan === k} onClick={() => set({ plan: k })} className={`rounded-2xl border p-3 text-left ${i.plan === k ? "border-brand-orange bg-brand-peach-light" : "border-gray-300 bg-white"}`}><span className="block text-sm font-black text-brand-dark">{l}</span><span className="text-xs font-semibold text-brand-muted">{s}</span></button>)}
+                {([["full", "標準市調（預設）", "1,000 位虛擬消費者，本地規則運算，免費"], ["quick", "快速市調", "只用 100 位；需要時才手動選"]] as const).map(([k, l, s]) => <button key={k} type="button" aria-pressed={i.plan === k} onClick={() => set({ plan: k })} className={`rounded-2xl border p-3 text-left ${i.plan === k ? "border-brand-orange bg-brand-peach-light" : "border-gray-300 bg-white"}`}><span className="block text-sm font-black text-brand-dark">{l}</span><span className="text-xs font-semibold text-brand-muted">{s}</span></button>)}
               </div>
             )}
             <div>
@@ -353,7 +357,7 @@ function NewSurvey({ home, draft, setDraft, onDone }: { home: Home; draft: Draft
       )}
       <div className="sticky bottom-3 z-10 flex flex-col sm:flex-row sm:items-center gap-2 rounded-3xl bg-white/95 border border-brand-border shadow-sm p-3">
         <button type="button" className={`${primary} w-full sm:w-auto`} disabled={busy} onClick={start}>{busy ? "分析中…" : "開始 AI 市調"}</button>
-        <span className="text-[11px] font-semibold text-brand-muted text-center sm:text-left">規則模擬，預估費用 NT$0，不會呼叫付費 AI</span>
+        <span className="text-[11px] font-semibold text-brand-muted text-center sm:text-left">{i.mode === "roast" ? "100 位嚴格型受眾" : `${i.plan === "quick" ? "100" : "1,000"} 位虛擬消費者＋100 位毒舌審查`}｜本地規則運算，預估費用 NT$0，不會呼叫付費 AI</span>
       </div>
     </div>
   );
@@ -384,11 +388,11 @@ export default function MarketRoom({ episodes, episodePeriod }: { episodes: Epis
       {error && <p role="alert" className="rounded-2xl bg-rose-50 border border-rose-200 p-3 text-xs font-bold text-rose-700">{error} <button type="button" className="underline" onClick={load}>重試</button></p>}
       {home?.platformError && <p className="text-xs font-bold text-amber-700">{home.platformError} 的平台資料讀取失敗，影片清單可能不完整。</p>}
       {!home ? !error && <p className={`${box} p-10 text-center text-xs font-bold text-brand-muted`}>載入中…</p> : gear ? <MarketSettings home={home} reload={load} /> : open ? (
-        <MarketReport key={open} id={open} notice={notice} home={home} onVerify={() => { go(2); window.scrollTo({ top: 0 }); }} onSplit={(input) => { setDraft({ input }); setOpen(""); setTab(0); window.scrollTo({ top: 0 }); }} onBack={() => setOpen("")} onChanged={load} onRetest={(p, input) => { setDraft({ input: { ...input, auto: false, name: p.name }, parent: { id: p.id, next: p.versions.length + 1 } }); setOpen(""); setTab(0); window.scrollTo({ top: 0 }); }} />
+        <MarketReport key={open} id={open} notice={notice} home={home} onVerify={() => { go(2); window.scrollTo({ top: 0 }); }} onSplit={(input) => { setDraft({ input: anew(input) }); setOpen(""); setTab(0); window.scrollTo({ top: 0 }); }} onBack={() => setOpen("")} onChanged={load} onRetest={(p, input) => { setDraft({ input: anew({ ...input, auto: false, name: p.name }), parent: parentOf(p) }); setOpen(""); setTab(0); window.scrollTo({ top: 0 }); }} />
       ) : (
         <>
           {tab === 0 && <NewSurvey key={draft?.parent?.id ?? "new"} home={home} draft={draft} setDraft={setDraft} onDone={(id, note) => { setDraft(null); load(); show(id, note); }} />}
-          {tab === 1 && <MarketHistory home={home} open={show} reload={load} onCopy={(input, name) => { setDraft({ input: { ...input, name: `${name}（複製）` } }); go(0); }} onRetest={(p) => { const v = p.versions[p.versions.length - 1]; setDraft({ input: { ...v.input, auto: false, name: p.name }, parent: { id: p.id, next: p.versions.length + 1 } }); go(0); }} />}
+          {tab === 1 && <MarketHistory home={home} open={show} reload={load} onCopy={(input, name) => { setDraft({ input: anew({ ...input, name: `${name}（複製）` }) }); go(0); }} onRetest={(p) => { const v = p.versions[p.versions.length - 1]; setDraft({ input: anew({ ...v.input, auto: false, name: p.name }), parent: parentOf(p) }); go(0); }} />}
           {tab === 2 && <MarketVerify open={show} episodes={episodes} episodePeriod={episodePeriod} />}
         </>
       )}

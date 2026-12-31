@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { buildPrompt, cleanInput, domainOf, fingerprintText, LEVELS, mainResult, METHOD_LABEL, MODE_LABEL, MODELS, parsePaste, runRule, STAGES, DIMS, FILM_DIMS, type IndexRow, type Project, type Version } from "@/lib/market";
+import { buildPrompt, cleanInput, domainOf, fingerprintText, LEVELS, mainResult, METHOD_LABEL, MODE_LABEL, MODELS, parsePaste, PLAN_SIZE, ROAST_SIZE, runRule, shortReason, STAGES, DIMS, FILM_DIMS, type IndexRow, type Project, type Version } from "@/lib/market";
 import { isMarketFile } from "@/lib/marketFiles";
 import { marketGuard } from "@/lib/marketGuard";
 import { addPilots, Busy, DIR, findPilot, isId, loadIndex, loadPersonas, loadProject, locked, pilotDiff, saveIndex, savePersonas, saveProject, sha, type MarketIndex } from "@/lib/marketStore";
@@ -73,7 +73,7 @@ async function exportList(rows: IndexRow[]) {
 function exportOne(p: Project) {
   const v = p.versions.flatMap((ver) => ver.results.map((r) => ({ ver, r })));
   return writeXlsx([
-    { name: "摘要", rows: [["版本", "時間", "方法（非真人調查）", "樣本數", "符合條件", "受眾", "素材版本", "模型", "分數", "決策建議", "最大優勢", "最大問題", "優先改善"], ...v.flatMap(({ ver, r }) => r.variants.map((x) => [`V${ver.no}`, tw(r.at), METHOD_LABEL[r.method], r.n, r.eligible, r.segments.join("、"), x.label, r.model, x.scores[r.model], LEVELS[r.level].text, x.best, x.worst, x.topFix]))] },
+    { name: "摘要", rows: [["版本", "時間", "方法（非真人調查）", "實際人數", "目標人數", "符合條件", "人數說明", "毒舌審查人數", "毒舌審查分數（獨立）", "受眾", "素材版本", "模型", "分數", "決策建議", "最大優勢", "最大問題", "優先改善"], ...v.flatMap(({ ver, r }) => r.variants.map((x) => [`V${ver.no}`, tw(r.at), METHOD_LABEL[r.method], r.n, r.want, r.eligible, shortReason(r, ver.input.mode === "roast"), ver.input.mode === "roast" ? "" : x.strict?.n ?? "", ver.input.mode === "roast" ? "" : x.strict?.score ?? "", r.segments.join("、"), x.label, r.model, x.scores[r.model], LEVELS[r.level].text, x.best, x.worst, x.topFix]))] },
     { name: "各項評分", rows: [["版本", "方法", "素材版本", "項目", "分數"], ...v.flatMap(({ ver, r }) => r.variants.flatMap((x) => [...Object.entries(x.scores).map(([k, s]) => [`V${ver.no}`, METHOD_LABEL[r.method], x.label, `總分 ${k}`, s ?? "未評估"]), ...x.dims.map((d) => [`V${ver.no}`, METHOD_LABEL[r.method], x.label, d.label, d.score ?? "未評估"]), ...(x.film ? Object.entries(x.film).map(([k, s]) => [`V${ver.no}`, METHOD_LABEL[r.method], x.label, `成片（ChatGPT 回報，請核對版本）｜${FILM_DIMS.find((d) => d.key === k)?.label ?? k}`, s ?? "未評估"]) : [])]))] },
     { name: "拒絕原因與毒舌", rows: [["版本", "素材版本", "類型", "內容", "比例或改法"], ...v.flatMap(({ ver, r }) => r.variants.flatMap((x) => [...x.rejects.map((y) => [`V${ver.no}`, x.label, "拒絕原因（模擬）", y.reason, `${y.pct}%`]), ...x.roast.map((y) => [`V${ver.no}`, x.label, y.q, y.a, y.fix])]))] },
     { name: "原始輸入", rows: [["版本", "素材版本", "文字", "售價", "檔案"], ...p.versions.flatMap((ver) => ver.input.variants.map((x) => [`V${ver.no}`, x.label, x.text, x.price, x.files.map((f) => f.name).join("、")]))] },
@@ -201,7 +201,7 @@ export async function POST(request: Request) {
       const v = p0.versions.find((x) => x.no === body.version);
       if (!v) return bad("找不到這個版本");
       const all = (await loadPersonas()).personas, strict = v.input.mode === "roast";
-      return NextResponse.json({ prompt: buildPrompt(v.input, sample(inSegments(all, v.input.segments).filter((x) => !strict || isStrict(x)), strict || v.input.plan === "quick" ? 100 : 1000)) });
+      return NextResponse.json({ prompt: buildPrompt(v.input, sample(inSegments(all, v.input.segments).filter((x) => !strict || isStrict(x)), strict ? ROAST_SIZE : PLAN_SIZE[v.input.plan])) });
     }
     return NextResponse.json(await locked(async (index) => {
       const p = (await loadProject(id))!;
