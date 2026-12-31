@@ -1,6 +1,32 @@
 # handoff｜Cutepoint 官網
 
-## Current Task（2026-12-31）：AI 市調室預設樣本設定
+## Current Task（2026-12-31）：AI 市調室「一鍵產生改善版本」
+- **Status**：本機（雲端複本）完成並測試通過，commit 在 `feature/market-improve`。**未 push、未部署；Preview 與正式站未驗收**
+- **Completed**：結果頁「最優先建議」下方加入口；規則改稿（只刪或搬既有句子）；原版／草稿對照、差異標記、可編輯；沒有安全改法時提供手動編輯與 ChatGPT 改稿指令／貼回；「套用並重測」建立下一個版本並記錄來源；比較改成和來源版本比，V1.0／V1.1 分列；手動修改與「新增市調」草稿的離開／取代保護
+- **Remaining**：使用者 push 分支 → Preview 驗收 → 決定是否上線
+- **Key Decisions / Reasons**：
+  - 專案沒有文字生成服務 → 只做規則改稿；ChatGPT 是手動替代流程，明示要自己貼回
+  - 規則改稿不新增任何字，改完用 `protectedDiff()` 核對數字、連結、否定詞、條件句、標籤、名字、末句；不過就不產生
+  - 處理「依這次結果排序最前面、又能安全修改」的一個問題，並說明哪個更前面的問題沒處理（B05 排第一的是分享意願，規則不代寫）
+  - 有反轉詞時不刪開頭（那是反轉的前提）；鋪陳含生活情境、名字、數字、否定、條件時不刪，改用搬移
+  - 來源版本不加欄位，寫在新版本第一個結果的 `limits`（`改稿來源：V1｜規則改稿｜版本：乙`），用 `sourceOf()` 讀
+  - 影片檔不帶到改稿後的新版本（影片對應的是舊文字）
+  - **手動重測改回沿用原版人數**（13:35 那版是重測一律 1,000，這份需求要求沿用）；新增、複製、另存仍是 1,000
+  - 草稿產生完全在瀏覽器，不呼叫後端
+- **Important Modified Files**：新增 `src/components/MarketImprove.tsx`；修改 `src/lib/market.ts`、`src/components/{MarketReport,MarketRoom}.tsx`、`src/app/api/admin/market/route.ts`、`scripts/check-market.mjs`、`docs/AI市調室.md`
+- **Validation**（雲端 Linux 複本）：check-market 30 項、`check:analytics`、`tsc --noEmit`、`npm run lint`、`npm run build` PASS；相同設定下新舊程式 24 組分析結果相同；Chromium 桌機 1280／手機 390：改稿流程 79/79、手機補測 8/8（影片附件、ChatGPT 評分待評估）、樣本流程 42/42、單一版本流程 44/44、A/B 另存 18/18（全部隔離假資料）
+- **未執行**：Preview、正式站、真的把指令貼到 ChatGPT、實體手機、螢幕報讀器；價格市調的「補上原文」畫面只有程式判斷沒有瀏覽器實測
+- **Risks**：規則改稿可能刪掉作者想保留的開場（例如 B05 的「凡事要往好處想。」其實是歪理的前提），所以草稿可編輯、分數不保證變好；`limits` 文字若被改格式，來源關係會讀不到
+- **Next Step**：`git push origin feature/market-improve` → Preview 驗收 → 通過後才 `git push origin HEAD:main`
+- **Pitfalls**：
+  - 這個分支包含還沒推的 handoff commit（`8388e14`）
+  - 測試時桌機、手機共用資料會被「相同內容直接開啟既有結果」影響，要在兩輪之間重置假資料
+  - 句子切分用「連續句尾標點算一句」，和評分用的切法不同（評分的切法不能動，會改分數）
+- **Git**：`feature/market-improve`，基準 `8388e14`（其上游 `6a51143` = origin/main）
+
+---
+# 前一任務：AI 市調室預設樣本設定
+- 補充（一鍵改稿任務更動）：手動重測現在沿用原版人數；下面「重測一律回到 1,000 人」的描述已被取代。
 - **Status**：**12/31 已上線**（使用者推 `6a51143` 到 origin/main，Vercel 正式部署「就緒」），正式站唯讀驗收通過；沒有經過 Preview
 - **Completed**：一般市調預設 1,000 人（輸入沒指定也是 1,000）；快速 100 人只在表單手動選；重測／複製／另存都回到 1,000；族群反應不再只取 100 人；毒舌審查（100 位嚴格型）改成結果頁獨立區塊並寫進 PDF／Excel；結果頁、PDF、Excel 都顯示實際人數、目標人數、分析方式；不足 1,000 時顯示實際人數與原因；隨機分組種子固定
 - **Remaining**：第一次在正式站實跑 1,000 人市調時，確認耗時與「畫面＝Excel＝PDF」人數一致；有作品關聯影片後確認 24H／72H 顯示

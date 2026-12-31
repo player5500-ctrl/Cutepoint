@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { buildPrompt, cleanInput, domainOf, fingerprintText, LEVELS, mainResult, METHOD_LABEL, MODE_LABEL, MODELS, parsePaste, PLAN_SIZE, ROAST_SIZE, runRule, shortReason, STAGES, DIMS, FILM_DIMS, type IndexRow, type Project, type Version } from "@/lib/market";
+import { buildPrompt, cleanInput, domainOf, fingerprintText, LEVELS, mainResult, METHOD_LABEL, MODE_LABEL, MODELS, parsePaste, PLAN_SIZE, REWRITE_HOW, ROAST_SIZE, runRule, shortReason, sourceLine, STAGES, DIMS, FILM_DIMS, type IndexRow, type Project, type Version } from "@/lib/market";
 import { isMarketFile } from "@/lib/marketFiles";
 import { marketGuard } from "@/lib/marketGuard";
 import { addPilots, Busy, DIR, findPilot, isId, loadIndex, loadPersonas, loadProject, locked, pilotDiff, saveIndex, savePersonas, saveProject, sha, type MarketIndex } from "@/lib/marketStore";
@@ -128,19 +128,24 @@ function analyze(body: Record<string, unknown>) {
           if (parentId && !project) throw new Bad("找不到原本的市調");
           // 重複送出、或內容條件完全相同 → 直接用既有結果
           const again = project?.versions.find((v) => v.fingerprint === print || v.results[0].id === requestId);
-          if (project && again) return send({ done: true, id: project.id, reused: true });
+          if (project && again) return send({ done: true, id: project.id, reused: true, version: again.no });
+          // 改稿來源：只接受這筆市調裡真的存在的版本與素材版本；說明文字由伺服器組，不收自由文字
+          const from = body.from && typeof body.from === "object" ? (body.from as Record<string, unknown>) : null;
+          const src = from && project?.versions.find((v) => v.no === from.version), how = from && REWRITE_HOW.find((h) => h === from.how), label = typeof from?.label === "string" ? from.label : "";
+          if (from && (!src || !how || (label !== "" && !src.input.variants.some((v) => v.label === label)))) throw new Bad("改稿來源不正確，請重新整理頁面再試");
           const same = !parentId && index.rows.find((r) => r.fingerprint === print && !r.archived);
           if (same) return send({ done: true, id: same.id, reused: true });
           if (project && !parentId) throw new Bad("要求編號重複，請重新整理頁面");
           send({ stage: STAGES[0] });
           const now = new Date().toISOString();
           const r = await runRule(input, { personas: f.personas, personaVersion: f.version, thresholds: index.settings.thresholds, now, id: requestId, stage: (s) => send({ stage: s }) });
+          if (src && how) r.limits.push(sourceLine(src.no, how, label));
           const v: Version = { no: (project?.versions.length ?? 0) + 1, at: now, input, results: [r], fingerprint: print };
           const p: Project = project ? { ...project, versions: [...project.versions, v] } : { id: requestId, name: input.name, createdAt: now, updatedAt: now, archived: false, versions: [v], track: null };
           index.costs = [{ at: now, what: `${METHOD_LABEL.rule}：${p.name} V${v.no}`, usd: 0 }, ...index.costs].slice(0, 500);
           await saveProject(p, index, `市調「${p.name}」V${v.no}（規則模擬，${r.n} 人，費用 0）`);
           send({ stage: STAGES[4] });
-          send({ done: true, id: p.id });
+          send({ done: true, id: p.id, version: v.no });
         });
       } catch (e) {
         if (!(e instanceof Bad) && !(e instanceof Busy)) console.error("Market analyze failed", e);

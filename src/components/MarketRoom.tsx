@@ -37,6 +37,29 @@ export async function download(url: string, name: string) {
   setTimeout(() => URL.revokeObjectURL(a.href), 5000);
 }
 
+/** 送出市調並讀取逐步回報（新增市調與「套用並重測」共用）。同一個 requestId 重送不會重複建立 */
+export async function runAnalyze(body: object, onStage: (stage: string) => void): Promise<{ id: string; reused?: boolean; version?: number }> {
+  const res = await fetch(API, { method: "POST", headers: { "Content-Type": "application/json", "x-admin-key": getAdminKey() }, body: JSON.stringify({ action: "analyze", ...body }) }).catch(() => { throw new Error("連線失敗，請確認網路後再按一次（不會重複建立）"); });
+  if (!res.ok || !res.body) throw new Error((await res.json().catch(() => ({}))).error || `HTTP ${res.status}`);
+  const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+  let buf = "", done: { id: string; reused?: boolean; version?: number } | null = null;
+  for (;;) {
+    const { value, done: end } = await reader.read().catch(() => { throw new Error("連線中斷，請再按一次（不會重複建立）"); });
+    buf += value ?? "";
+    const lines = buf.split("\n");
+    buf = lines.pop() ?? "";
+    for (const l of lines.filter(Boolean)) {
+      const m = JSON.parse(l);
+      if (m.error) throw new Error(m.error);
+      if (m.stage) onStage(m.stage);
+      if (m.done) done = m;
+    }
+    if (end) break;
+  }
+  if (!done) throw new Error("連線中斷，請再按一次（不會重複建立）");
+  return done;
+}
+
 export interface Home {
   rows: IndexRow[]; settings: { thresholds: [number, number, number]; daily: number; monthly: number }; log: { at: string; what: string }[]; advice: Advice[]; costs: { at: string; what: string; usd: number }[];
   imports: { at: string; name: string; personas: number; pilots: number; diffs: string[] }[];
@@ -143,7 +166,7 @@ const blankInput = (mode: Mode): Input => ({
   variants: mode === "ab" ? [emptyVariant("版本 A"), emptyVariant("版本 B")] : mode === "price" ? [emptyVariant("價格 1"), emptyVariant("價格 2")] : [emptyVariant(MODE_LABEL[mode])], plan: "full", segments: [GENERAL], auto: true, split: false,
 });
 export type Draft = { input: Input; parent?: { id: string; next: number; want: number } };
-/** 每次新的測試都從 1,000 人開始；100 人要使用者在表單裡自己選 */
+/** 新的市調（新增、複製、另存）從 1,000 人開始；重測沿用原版的人數，方便前後比較 */
 const anew = (input: Input): Input => ({ ...input, plan: "full" });
 const parentOf = (p: Project) => ({ id: p.id, next: p.versions.length + 1, want: mainResult(p.versions[p.versions.length - 1]).want });
 
@@ -194,24 +217,7 @@ function NewSurvey({ home, draft, setDraft, onDone }: { home: Home; draft: Draft
     const input = { ...i, name, series, episode, segments, variants }, body = JSON.stringify(input);
     if (request.current.body !== body) request.current = { id: crypto.randomUUID(), body };
     try {
-      const res = await fetch(API, { method: "POST", headers: { "Content-Type": "application/json", "x-admin-key": getAdminKey() }, body: JSON.stringify({ action: "analyze", requestId: request.current.id, parentId: draft!.parent?.id, input }) });
-      if (!res.ok || !res.body) throw new Error((await res.json().catch(() => ({}))).error || `HTTP ${res.status}`);
-      const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
-      let buf = "", done: { id: string; reused?: boolean } | null = null;
-      for (;;) {
-        const { value, done: end } = await reader.read();
-        buf += value ?? "";
-        const lines = buf.split("\n");
-        buf = lines.pop() ?? "";
-        for (const l of lines.filter(Boolean)) {
-          const m = JSON.parse(l);
-          if (m.error) throw new Error(m.error);
-          if (m.stage) setStage(STAGES.indexOf(m.stage) + 1);
-          if (m.done) done = m;
-        }
-        if (end) break;
-      }
-      if (!done) throw new Error("連線中斷，請再按一次（不會重複建立）");
+      const done = await runAnalyze({ requestId: request.current.id, parentId: draft!.parent?.id, input }, (st) => setStage(STAGES.indexOf(st as (typeof STAGES)[number]) + 1));
       request.current = { id: "", body: "" };
       onDone(done.id, done.reused ? "內容與條件完全相同，直接開啟既有結果，沒有重複分析。" : "");
     } catch (e) { setError((e as Error).message); setStage(-1); }
@@ -230,7 +236,7 @@ function NewSurvey({ home, draft, setDraft, onDone }: { home: Home; draft: Draft
         <h3 className="text-base font-black text-brand-dark">{MODES.find((m) => m[0] === i.mode)![3]} {MODE_LABEL[i.mode]}{draft!.parent ? `｜修改後重新測試（將建立 V${draft!.parent.next}，原本版本保留）` : ""}</h3>
         <button type="button" className={btn} disabled={busy} onClick={() => { setDraft(null); }}>← 換一種市調</button>
       </div>
-      {draft!.parent?.want === 100 && i.plan === "full" && i.mode !== "roast" && <p className="rounded-2xl bg-sky-50 border border-sky-200 p-3 text-xs font-bold text-sky-800">上一版是 100 人的快速市調，這次預設用 1,000 人。人數不同時，兩版只並列、不判定高下；要和上一版直接比較，請在「更多選項」改選快速市調。</p>}
+      {draft!.parent && i.plan === "quick" && i.mode !== "roast" && <p className="rounded-2xl bg-sky-50 border border-sky-200 p-3 text-xs font-bold text-sky-800">沿用原版的快速市調（100 人），方便前後比較。要改成 1,000 人，請在「更多選項」選標準市調；人數不同時，兩版只並列、不判定高下。</p>}
 
       <fieldset disabled={busy} className={`${box} p-4 sm:p-6 space-y-4`}>
         {!draft!.parent && (
@@ -376,25 +382,45 @@ export default function MarketRoom({ episodes, episodePeriod }: { episodes: Epis
   useEffect(() => { load(); }, [load]);
   const show = (id: string, note = "") => { setOpen(id); setNotice(note); setGear(false); };
   const go = (n: number) => { setTab(n); setOpen(""); setGear(false); setNotice(""); };
+  const toForm = () => { setOpen(""); setTab(0); window.scrollTo({ top: 0 }); };
+  // 還沒存的內容不能被靜默蓋掉：改善草稿的手動修改、「新增市調」裡沒送出的草稿，離開或取代前先問
+  const dirty = useRef(false);
+  const [ask, setAsk] = useState<{ msg: string; yes: string; fn: () => void } | null>(null);
+  const setDirty = useCallback((b: boolean) => { dirty.current = b; }, []);
+  const guard = useCallback((fn: () => void) => { if (dirty.current) setAsk({ msg: "改善草稿裡有你手動修改的內容，還沒套用。", yes: "放棄修改", fn }); else fn(); }, []);
+  const filled = (d: Draft | null) => !!d && (!!d.input.productName.trim() || d.input.variants.some((v) => v.text.trim() || v.files.length || v.price));
+  const openDraft = (d: Draft, then: () => void) => {
+    const run = () => { setDraft(d); then(); };
+    if (filled(draft) && JSON.stringify(draft) !== JSON.stringify(d)) setAsk({ msg: "「新增市調」裡還有一份沒送出的草稿，繼續會取代它。", yes: "取代草稿", fn: run }); else run();
+  };
 
   return (
     <div className="space-y-4">
       <div className="flex items-center gap-2">
         <div role="tablist" aria-label="AI 市調室" className="flex-1 grid grid-cols-3 gap-1 bg-white p-1.5 rounded-2xl border border-brand-border shadow-sm">
-          {TABS.map((t, n) => <button key={t} type="button" role="tab" aria-selected={tab === n && !gear} onClick={() => go(n)} className={`min-h-[44px] rounded-xl text-sm font-extrabold ${tab === n && !gear ? "bg-brand-orange text-white" : "text-brand-muted hover:bg-gray-50"}`}>{t}</button>)}
+          {TABS.map((t, n) => <button key={t} type="button" role="tab" aria-selected={tab === n && !gear} onClick={() => guard(() => go(n))} className={`min-h-[44px] rounded-xl text-sm font-extrabold ${tab === n && !gear ? "bg-brand-orange text-white" : "text-brand-muted hover:bg-gray-50"}`}>{t}</button>)}
         </div>
-        <button type="button" aria-label="進階設定" aria-pressed={gear} title="進階設定" onClick={() => setGear(!gear)} className={`w-14 h-14 rounded-2xl border border-brand-border shadow-sm text-xl ${gear ? "bg-brand-dark text-white" : "bg-white"}`}>⚙</button>
+        <button type="button" aria-label="進階設定" aria-pressed={gear} title="進階設定" onClick={() => guard(() => setGear(!gear))} className={`w-14 h-14 rounded-2xl border border-brand-border shadow-sm text-xl ${gear ? "bg-brand-dark text-white" : "bg-white"}`}>⚙</button>
       </div>
       {error && <p role="alert" className="rounded-2xl bg-rose-50 border border-rose-200 p-3 text-xs font-bold text-rose-700">{error} <button type="button" className="underline" onClick={load}>重試</button></p>}
       {home?.platformError && <p className="text-xs font-bold text-amber-700">{home.platformError} 的平台資料讀取失敗，影片清單可能不完整。</p>}
       {!home ? !error && <p className={`${box} p-10 text-center text-xs font-bold text-brand-muted`}>載入中…</p> : gear ? <MarketSettings home={home} reload={load} /> : open ? (
-        <MarketReport key={open} id={open} notice={notice} home={home} onVerify={() => { go(2); window.scrollTo({ top: 0 }); }} onSplit={(input) => { setDraft({ input: anew(input) }); setOpen(""); setTab(0); window.scrollTo({ top: 0 }); }} onBack={() => setOpen("")} onChanged={load} onRetest={(p, input) => { setDraft({ input: anew({ ...input, auto: false, name: p.name }), parent: parentOf(p) }); setOpen(""); setTab(0); window.scrollTo({ top: 0 }); }} />
+        <MarketReport key={open} id={open} notice={notice} home={home} onVerify={() => guard(() => { go(2); window.scrollTo({ top: 0 }); })} guard={guard} setDirty={setDirty} onSplit={(input) => guard(() => openDraft({ input: anew(input) }, toForm))} onBack={() => guard(() => setOpen(""))} onChanged={load} onRetest={(p, input) => guard(() => openDraft({ input: { ...input, auto: false, name: p.name }, parent: parentOf(p) }, toForm))} />
       ) : (
         <>
           {tab === 0 && <NewSurvey key={draft?.parent?.id ?? "new"} home={home} draft={draft} setDraft={setDraft} onDone={(id, note) => { setDraft(null); load(); show(id, note); }} />}
-          {tab === 1 && <MarketHistory home={home} open={show} reload={load} onCopy={(input, name) => { setDraft({ input: anew({ ...input, name: `${name}（複製）` }) }); go(0); }} onRetest={(p) => { const v = p.versions[p.versions.length - 1]; setDraft({ input: anew({ ...v.input, auto: false, name: p.name }), parent: parentOf(p) }); go(0); }} />}
+          {tab === 1 && <MarketHistory home={home} open={show} reload={load} onCopy={(input, name) => openDraft({ input: anew({ ...input, name: `${name}（複製）` }) }, () => go(0))} onRetest={(p) => { const v = p.versions[p.versions.length - 1]; openDraft({ input: { ...v.input, auto: false, name: p.name }, parent: parentOf(p) }, () => go(0)); }} />}
           {tab === 2 && <MarketVerify open={show} episodes={episodes} episodePeriod={episodePeriod} />}
         </>
+      )}
+      {ask && (
+        <div role="alertdialog" aria-label="還沒儲存的內容" className="fixed bottom-4 inset-x-4 z-30 mx-auto max-w-xl rounded-2xl bg-white border-2 border-brand-orange shadow-lg p-4 space-y-3 text-sm font-bold text-brand-dark">
+          <p>⚠ {ask.msg}</p>
+          <div className="flex flex-col sm:flex-row gap-2">
+            <button type="button" autoFocus className={primary} onClick={() => setAsk(null)}>留在這裡</button>
+            <button type="button" className={btn} onClick={() => { const f = ask.fn; dirty.current = false; setAsk(null); f(); }}>{ask.yes}</button>
+          </div>
+        </div>
       )}
       <p className="text-[11px] font-semibold text-brand-muted text-center">AI 市調室的分數都是模擬，不是真人問卷，也不代表實際成交或流量。</p>
     </div>

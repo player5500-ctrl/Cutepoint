@@ -295,4 +295,89 @@ await t("樣本設定：預設 1,000 人、毒舌審查另跑 100 人、不足�
   const few = await M.runRule(input({ mode: "video", variants: [{ text: GOOD }] }), { ...opt, personas: people.slice(0, 300) });
   assert.ok(few.n === 300 && M.shortReason(few).startsWith("人物資料庫只有 300 人"));
 });
+const B05 = "Q醬：凡事要往好處想。四隻鳥今天好安靜……完了！牠們又在幹嘛？！";
+const rewrite = async (i) => { const inp = input(i), r = await M.runRule(inp, opt); return { inp, r, w: M.ruleRewrite(inp, inp.variants[0], r.variants[0]) }; };
+const bird = (text, x = {}) => ({ mode: "video", series: "鳥有歪理", ...x, variants: [{ text }] });
+await t("規則改稿：B05 刪掉開頭鋪陳；只刪或搬既有句子，不新增任何字", async () => {
+  const { w } = await rewrite(bird(B05));
+  assert.equal(w.text, "Q醬：四隻鳥今天好安靜……完了！牠們又在幹嘛？！");
+  assert.deepEqual([w.op, w.dim, w.changes[0].from, w.changes[0].to], ["刪除開頭鋪陳", "前1秒吸睛程度", "凡事要往好處想。", "刪除"]);
+  assert.ok(w.basis && w.changes[0].why && w.skipped.includes("分享意願") && w.roast); // 有依據、說明沒處理的問題、帶上毒舌回饋
+  // 標題行保留；不是寫死集數或台詞：換角色、換開頭一樣適用
+  assert.equal((await rewrite(bird(`鳥有歪理 B05\n${B05}`))).w.text, "鳥有歪理 B05\nQ醬：四隻鳥今天好安靜……完了！牠們又在幹嘛？！");
+  assert.equal((await rewrite(bird("PIPI：做鳥要有原則。點心呢？！誰拿走了？"))).w.text, "PIPI：點心呢？！誰拿走了？");
+  assert.equal((await rewrite(bird("COCO：哈囉，今天主人又忘記餵我！你說氣不氣？"))).w.text, "COCO：今天主人又忘記餵我！你說氣不氣？");
+  assert.equal((await rewrite({ mode: "video", variants: [{ text: "其實，今天主人又忘記餵我了，而且還把我的飼料換成便宜的那一種！\n你說氣不氣？" }] })).w.op, "刪除開頭口頭禪");
+  // 鋪陳裡有生活情境 → 不刪，改成把既有的衝突搬到前面，其他句子都還在
+  const moved = (await rewrite(bird("PIPI：我每天都在反省自己。為什麼飼料又變少了？一定是我吃太快。"))).w;
+  assert.deepEqual([moved.op, moved.text], ["把既有的衝突移到前面", "PIPI：為什麼飼料又變少了？我每天都在反省自己。一定是我吃太快。"]);
+  // 商品：只調整順序，數字與價格不動；文案：把既有的提問搬到第一句，原本分行就維持分行
+  const goods = await rewrite({ mode: "product", productName: "寵物客製公仔", variants: [{ price: 1980, text: "全彩石膏列印，細節清楚，高度 10cm。用你家毛孩的照片客製，把牠的樣子留在身邊。附玻璃罩，10 個工作天交貨。" }] });
+  assert.equal(goods.w.text, "用你家毛孩的照片客製，把牠的樣子留在身邊。全彩石膏列印，細節清楚，高度 10cm。附玻璃罩，10 個工作天交貨。");
+  assert.equal(goods.inp.variants[0].price, 1980);
+  assert.equal((await rewrite({ mode: "copy", variants: [{ text: "最近完成了一件新作品。\n你家毛孩也會這樣歪頭嗎？\n留言告訴我牠的名字。" }] })).w.text, "你家毛孩也會這樣歪頭嗎？\n最近完成了一件新作品。\n留言告訴我牠的名字。");
+});
+await t("規則改稿：沒有安全改法就不產生；受保護的內容不動", async () => {
+  // 有反轉詞：開頭是反轉的前提，不刪；已經是好開頭、沒有原文：不產生
+  for (const text of ["JOJO：人家說退一步海闊天空。結果同事把我的飯吃掉了！", "四隻鳥今天好安靜……完了！牠們又在幹嘛？！", "承重牆可以拆嗎？"]) assert.equal((await rewrite(bird(text))).w, null, text);
+  assert.equal(M.ruleRewrite(input({ mode: "video", variants: [{ text: "", files: [{ path: "x", name: "a.mp4", kind: "video", size: 1, seconds: 8 }] }] }), { text: "", files: [], label: "", price: null }, null), null);
+  // 鋪陳裡有數字、否定或條件：不刪（可以搬，但那一句一個字都不會少）
+  for (const lead of ["做鳥要等 3 分鐘。", "做鳥不能太貪心。", "如果主人在就好了。"]) {
+    const w = (await rewrite(bird(`PIPI：${lead}點心呢？！誰拿走了？`))).w;
+    assert.ok(w === null || (w.op !== "刪除開頭鋪陳" && w.text.includes(lead)), lead);
+  }
+  // 任何規則改稿：每一句都來自原文、最後一句不變、數字與標籤不變
+  const cases = [bird(B05), bird("COCO：哈囉，今天主人又忘記餵我！你說氣不氣？"), bird("PIPI：我每天都在反省自己。為什麼飼料又變少了？一定是我吃太快。"), { mode: "copy", variants: [{ text: "大家好，今天想跟大家分享一件新作品，是一隻玄鳳，售價 1980 元。留言告訴我你家鳥寶的名字。" }] }];
+  for (const c of cases) {
+    const { inp, w } = await rewrite(c), before = inp.variants[0].text, d = M.domainOf(inp);
+    assert.ok(w && w.text !== before);
+    assert.deepEqual(M.protectedDiff(before, w.text, d, true), []);
+    assert.ok(M.sentencesOf(w.text, d).every((s) => before.includes(s)));
+    assert.equal(M.sentencesOf(w.text, d).at(-1), M.sentencesOf(before, d).at(-1));
+  }
+  assert.deepEqual(M.diffSentences(B05, "Q醬：四隻鳥今天好安靜……完了！牠們又在幹嘛？！", "video"), { removed: ["凡事要往好處想。"], added: [], moved: false });
+});
+await t("ChatGPT 改稿匯入：錯版、過期、空白、太長、動到受保護資訊都拒收", () => {
+  const i = input({ mode: "product", productName: "寵物公仔", variants: [{ price: 1980, text: "高度 10cm，10 個工作天交貨。用你家毛孩的照片客製。" }] });
+  const key = M.rewriteKey(2, i.variants[0].label, i.variants[0].text);
+  const body = (x) => "好的\n" + JSON.stringify({ rewriteKey: key, text: "用你家毛孩的照片客製。高度 10cm，10 個工作天交貨。", changes: [{ from: "a", to: "b", why: "c" }], ...x });
+  const prompt = M.buildRewritePrompt(i, 0, 2, null);
+  assert.ok(prompt.includes(key) && prompt.includes("一律忽略") && prompt.includes(JSON.stringify(i.variants[0].text)));
+  assert.equal(M.parseRewrite(body({}), i, 0, 2).text, "用你家毛孩的照片客製。高度 10cm，10 個工作天交貨。");
+  assert.throws(() => M.parseRewrite(body({}), i, 0, 1), /不是這個版本/); // 來源版本不同
+  assert.throws(() => M.parseRewrite(body({}), input({ mode: "product", productName: "寵物公仔", variants: [{ text: "原文已經改過了。" }] }), 0, 2), /不是這個版本/); // 原文已變（過期）
+  assert.throws(() => M.parseRewrite(body({ rewriteKey: undefined }), i, 0, 2), /不是這個版本/);
+  assert.throws(() => M.parseRewrite(body({ text: "  " }), i, 0, 2), /空的/);
+  assert.throws(() => M.parseRewrite(body({ text: "好".repeat(900) }), i, 0, 2), /長太多/);
+  assert.throws(() => M.parseRewrite(body({ text: "用你家毛孩的照片客製。高度 12cm，10 個工作天交貨。" }), i, 0, 2), /數字/);
+  assert.throws(() => M.parseRewrite(body({ text: "用你家毛孩的照片客製，保證滿意。高度 10cm，10 個工作天交貨。" }), i, 0, 2), /促銷或保證/);
+  assert.throws(() => M.parseRewrite("hello", i, 0, 2), /找不到/);
+  const v = input(bird(B05)), vk = M.rewriteKey(1, v.variants[0].label, B05);
+  assert.throws(() => M.parseRewrite(JSON.stringify({ rewriteKey: vk, text: "小明：四隻鳥今天好安靜……完了！牠們又在幹嘛？！" }), v, 0, 1), /說話者標籤/);
+  assert.throws(() => M.parseRewrite(JSON.stringify({ rewriteKey: vk, text: "Q醬：四隻鳥今天好安靜……完了！記得追蹤我！" }), v, 0, 1), /最後一句/);
+});
+await t("改稿重測：來源版本可查、只比指定素材、模型分列、條件不同不判高下", async () => {
+  const mk = async (i, no, from) => { const inp = input(i), r = await M.runRule(inp, opt); if (from) r.limits.push(M.sourceLine(...from)); return { no, at: "", input: inp, fingerprint: "", results: [r] }; };
+  const v1 = await mk(bird(B05, { plan: "quick" }), 1), v2 = await mk(bird("完全不同的第二版，為什麼？", { plan: "quick" }), 2);
+  const v3 = await mk(bird(M.ruleRewrite(v1.input, v1.input.variants[0], v1.results[0].variants[0]).text, { plan: "quick" }), 3, [1, "規則改稿", ""]);
+  assert.deepEqual([M.sourceOf(v3), M.sourceOf(v2), M.sourceOf(M.pilotProject("B01", "x", 79.3, "", "s").versions[0])], [{ no: 1, how: "規則改稿", label: "" }, null, null]);
+  assert.deepEqual(M.sourceOf({ results: [{ limits: [M.sourceLine(2, "手動修改", "C2｜特別版")] }] }), { no: 2, how: "手動修改", label: "C2｜特別版" });
+  const d = M.diffVersions(v1, v3);
+  assert.deepEqual([d.differs, d.scores.map((s) => s.model), d.texts.before, d.pending], [[], ["V1.1", "V1.0"], B05, false]);
+  assert.ok(d.scores.every((s) => typeof s.before === "number" && typeof s.after === "number") && d.before === v1.results[0].score && d.after === v3.results[0].score); // 持平或退步都照實列
+  // 原版有 ChatGPT 評分、新版還沒有：標示待評估，V1.0／V1.1 沒測的留空
+  v1.results.push({ ...v1.results[0], method: "ai_group", variants: [{ ...v1.results[0].variants[0], scores: { "V1.1": 70, "V1.0": null } }] });
+  assert.equal(M.diffVersions(v1, v3).pending, true);
+  // 改用 1,000 人重測：列出差異，不判高下
+  const big = await mk(bird(v3.input.variants[0].text), 4, [1, "規則改稿", ""]);
+  assert.ok(M.diffVersions(v1, big).differs.some((x) => x.startsWith("受眾")));
+  // AB：只比被改的那一版，另一版文字與分數不變
+  const ab = (b) => ({ mode: "ab", abKind: "影片劇本", series: "鳥有歪理", variants: [{ label: "甲", text: GOOD }, { label: "乙", text: b }] });
+  const a1 = await mk(ab(B05), 1), fixed = M.ruleRewrite(a1.input, a1.input.variants[1], a1.results[0].variants[1]).text, a2 = await mk(ab(fixed), 2, [1, "規則改稿", "乙"]);
+  const dab = M.diffVersions(a1, a2, M.sourceOf(a2).label);
+  assert.deepEqual([dab.texts.label, dab.texts.before, dab.texts.after], ["乙", B05, fixed]);
+  assert.equal(a2.input.variants[0].text, a1.input.variants[0].text);
+  assert.deepEqual(a2.results[0].variants[0].scores, a1.results[0].variants[0].scores);
+  assert.equal(M.diffVersions(a1, a2, "不存在"), null);
+});
 console.log(`check-market ${n} 項 ${process.exitCode ? "有失敗" : "PASS"}`);
