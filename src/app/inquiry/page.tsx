@@ -40,6 +40,7 @@ function InquiryFormContent() {
   const [email, setEmail] = useState("");
   
   const [productType, setProductType] = useState("Q版人像公仔");
+  const needGlassCase = productType.includes("公仔"); // 公仔類售價已含玻璃罩（價目表 V5），依產品類型判斷
   const [size, setSize] = useState("10cm");
   const [quantity, setQuantity] = useState("1 件");
   const [needModeling, setNeedModeling] = useState(true);
@@ -47,7 +48,6 @@ function InquiryFormContent() {
   const [complexity, setComplexity] = useState("一般");
   const [isUrgent, setIsUrgent] = useState(false);
   const [needPackaging, setNeedPackaging] = useState(false);
-  const [needGlassCase, setNeedGlassCase] = useState(false);
   const [needFrameLarge, setNeedFrameLarge] = useState(false);
   const [needFrameSmall, setNeedFrameSmall] = useState(false);
 
@@ -88,9 +88,6 @@ function InquiryFormContent() {
 
     const pkgFromQuery = searchParams.get("pkg");
     if (pkgFromQuery) setNeedPackaging(pkgFromQuery === "true");
-
-    const glassFromQuery = searchParams.get("glass");
-    if (glassFromQuery) setNeedGlassCase(glassFromQuery === "true");
 
     const frameLFromQuery = searchParams.get("frameL");
     if (frameLFromQuery) setNeedFrameLarge(frameLFromQuery === "true");

@@ -1,17 +1,45 @@
 # handoff｜Cutepoint 官網
 
+## Current Task（2026-12-31）：AI 市調室 V1.0
+- **Status**：開發完成、**12/31 已上線**（main = `a5ef983`），正式站唯讀驗收通過
+- **Completed**：後台新增「AI 市調室」分頁（新增市調／歷史紀錄／成效驗證＋右上角設定）；六種模式；1,000 位合成人物；V1.0／V1.1 評分；重測版本；ChatGPT 複製指令與貼回；Excel 匯入（預覽、差異、防重複）；Excel／PDF 匯出；平台影片關聯、預測鎖定、24H／72H／7天驗證
+- **Remaining**：
+  1. 第一支作品加入追蹤並配對後，核對驗證頁數字與「24H／72H／7天」分頁一致
+  2. 匯入真正的「萌點AI市調室_首輪盲測.xlsx」（專案內找不到，目前人物為依配額產生的合成資料，B01～B05 用使用者摘要）
+  3. 未做：自動呼叫 AI API、影片畫面與聲音解析、圖片辨識、PDF 內文讀取、實際成交歸因
+- **Key Decisions / Reasons**：
+  - 沿用 private Blob JSON，沒有 SQL 資料表（專案本來就沒有資料庫）；不新增套件（Excel 讀寫自寫，PDF 用瀏覽器列印）
+  - 專案沒有任何 AI 服務 → 預設規則模擬，另提供 ChatGPT 手動流程；兩種方法分數不混用
+  - 預測在第一次加入追蹤時鎖定，且必須早於發布時間才列入驗證
+  - YouTube 只列原生數字、不排名（沿用既有政策）
+- **Important Modified Files**：新增 `src/lib/{market,marketVerify,marketStore,marketFiles,marketGuard,personas,xlsx}.ts`、`src/components/Market*.tsx`、`src/components/marketPrint.ts`、`src/app/api/admin/market/`、`scripts/check-market.mjs`、`docs/AI市調室.md`；修改 `src/app/admin/analytics/page.tsx`（加分頁）、`src/lib/privateStore.ts`（二進位與刪除）、`src/lib/syncLock.ts`（加 market 鎖）、`package.json`（檢查指令）
+- **Validation**：`npm run check:analytics` PASS（含 check-market 20 項）；`tsc --noEmit`、`eslint`、`next build` PASS；Chromium 端到端 60/60（桌機＋iPhone 尺寸，隔離假資料）；未登入 401；既有 reels.json／youtube.json 測試前後雜湊相同。測試時的程式含下方尚未 commit 的 inquiry／calculator 修改
+- **Preview 驗收（12/31，Chrome）**：六種模式、Private Blob 讀寫、圖片與 5MB 影片直傳、偽裝檔案擋下並刪除、未登入 6 個端點皆 401、ChatGPT 貼回、追蹤鎖定（等待發布）、重測 V1/V2 比較、Excel 匯出、樣本不足提示、原有 6 個分頁可開啟、/printing-notes 正常
+- **正式站驗收（12/31，只看不存）**：原有 6 個分頁正常；未登入 401；5 筆盲測已建立；可選影片 FB 40／IG 32／YT 1；B01～B05 沒有相符的已發布影片
+- **未執行**：真實影片配對後的快照顯示、真正的盲測 Excel、上線後的 FB／IG／YT 實際同步
+- **Risks**：Vercel Blob 進階操作免費額度 2,000 次／月（12/31 已用 388），每次市調約 4 次；規則與價格接受度的參數是假設值，未經真實數據校正；儲存沒有原子鎖
+- **Next Step**：commit＋push 詢價單玻璃罩修正（`git push origin HEAD:main`）→ 正式站驗收 /inquiry；AI 市調室：B01～B05 發布前先貼劇本重測、再加入成效追蹤（預測第一次加入就鎖定；盲測原始紀錄只有 V1.0）
+- **Pitfalls**：
+  - 使用者 Chrome 的 WOT 擴充功能會把預覽網址標成惡意網站，要由使用者自行放行
+  - `feature/ai-market-room` 以 `cb7c87c` 為基準建立，不含 inquiry／calculator／handoff 的未 commit 修改；工作資料夾已有同一批檔案，**不要直接 checkout 該分支**，上線後用 `git reset feature/ai-market-room`（不加 --hard）對齊
+  - Preview 若出現 503，是 `ADMIN_PASSWORD` 或 `PRIVATE_BLOB_READ_WRITE_TOKEN` 沒勾 Preview
+- **Git**：`feature/ai-market-room` = `a5ef983`；開發前備份 `refs/backup/before-market-room` = `dc549fb`（含當時未 commit 的修改）
+
+---
+# 前一任務：官網價格對齊 V5
 ## Current Task（2026-12-30）：官網價格對齊「3D模型價目表」V5
-- **Status**（12/31）：程式已改好、檢查通過；使用者已核准 commit＋push main，但 Cowork 環境擋 git push，**待使用者在自己的終端機執行**；正式站未更新
+- **Status**（12/31）：價格更新**已上線並驗收**（`cb7c87c`）；後續修正「詢價單玻璃罩依產品類型判斷」已改好，**未 commit、未部署**
 - **Completed**：公仔 7–15cm 每檔 +600（7cm 2,299 … 15cm 6,099），改標「含玻璃罩」；估價器與印製須知移除玻璃罩（小 300／大 600）加購；首頁、估價器、委託須知文案同步；估價器帶到詢價單的公仔一律為「含玻璃罩」
 - **未變動（與 V5 相同）**：其他產品、質感相框、禮盒、加急
 - **Key Decision / Reason**：售價已含玻璃罩，保留加購會重複計價，故移除
 - **Modified Files**：`src/app/calculator/page.tsx`、`src/app/printing-notes/page.tsx`、`src/app/inquiry/page.tsx`、`src/app/page.tsx`
-- **Validation**：`tsc --noEmit`、`eslint`、`next build` PASS；9 檔價格與 V5 逐一比對一致；本機啟動後 /、/printing-notes、/calculator、/inquiry 皆 200 且無「立體浮雕相片」。**未執行**：瀏覽器實際點選、正式站驗收
+- **Validation**：`tsc --noEmit`、`eslint`、`next build` PASS；9 檔價格與 V5 逐一比對一致；本機啟動後 /、/printing-notes、/calculator、/inquiry 皆 200 且無「立體浮雕相片」。正式站 12/31 用 Chrome 驗收：/printing-notes 與 /calculator 9 檔價格正確、10cm＋禮盒＝4,099、無玻璃罩加購、無立體浮雕相片；首頁文案已更新。**未執行**：正式站實際送出詢價單
 - **立體浮雕相片**：使用者 2026-12-31 決定下架；已從印製須知與估價器移除（產品類型、吋數尺寸、專用判斷）
-- **Current Problems**：直接開 /inquiry 填單（不經估價器）時，通知信仍會顯示「玻璃罩：否」（既有預設值，未改）
-- **Next Step**：使用者 commit 4 檔＋handoff.md → `git push origin HEAD:main` → 等 Vercel 部署 → 驗收 /printing-notes、/calculator
+- **詢價單玻璃罩**：/inquiry 改為產品類型含「公仔」即「玻璃罩：是」，移除 `glass` 網址參數；`tsc`、`eslint`、`next build` PASS；12/31 本機實測 8 種情境送出內容正確（6 種產品、舊網址 glass=true、估價器帶入），攔截送出、未建立真詢價單。隨本次 commit 上線，**正式站待驗收**
+- **Current Problems**：/inquiry 下拉選單沒有估價器的產品類型「Q版公仔（寵物/人像）」與 7、9、11、13、14cm，從估價器帶入時選單可能顯示成別的選項（12/31 已在瀏覽器重現產品類型：畫面顯示「Q版人像公仔」，實際送出「Q版公仔（寵物/人像）」；未改）
+- **Next Step**：使用者 commit＋push（inquiry、calculator、handoff.md）→ 驗收 /inquiry；再決定是否補齊下拉選單
 - **Pitfalls**：Cowork 不能 git push，要從使用者的終端機推；價格有兩份（calculator 的 sizePricing、printing-notes 的 figurePrices），要一起改；電腦端 Cowork 磁碟已滿，建置改用 /tmp
-- **Git**：branch `feature/ga-analytics-v2`，基準 `b99cfe2`（與本機記錄的 origin/main 相同）
+- **Git**：branch `feature/ga-analytics-v2`，`cb7c87c` = origin/main（本次 handoff.md 驗收紀錄尚未 commit）
 
 ---
 # 前一任務（以下為 12/29 紀錄，未重新查證）

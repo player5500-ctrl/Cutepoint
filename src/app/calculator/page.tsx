@@ -319,7 +319,6 @@ function CalculatorContent() {
       complexity,
       urgent: isUrgent.toString(),
       pkg: needGiftBox.toString(),
-      glass: "true", // 公仔售價已含玻璃罩
       frameL: needFrameLarge.toString(),
       frameS: needFrameSmall.toString(),
       frameSetS: needFrameSetSmall.toString(),
