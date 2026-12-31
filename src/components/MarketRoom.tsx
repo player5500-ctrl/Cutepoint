@@ -8,10 +8,10 @@ import MarketHistory from "@/components/MarketHistory";
 import MarketReport from "@/components/MarketReport";
 import MarketSettings from "@/components/MarketSettings";
 import MarketVerify from "@/components/MarketVerify";
-import { AB_KINDS, domainOf, emptyVariant, episodeFrom, mainResult, MODES, MODE_LABEL, productType, SERIES, seriesFrom, STAGES, stripTitle, visualKind, type FileRef, type IndexRow, type Input, type Mode, type Project, type Variant } from "@/lib/market";
+import { AB_KINDS, DISCLAIMER, domainOf, emptyVariant, episodeFrom, mainResult, mixedText, MODES, MODE_LABEL, productType, SERIES, seriesFrom, STAGES, stripTitle, visualKind, type FileRef, type IndexRow, type Input, type Mode, type Project, type Variant } from "@/lib/market";
 import { ACCEPT, DIRECT_MAX, extOf, FILE_TYPES, sizeError } from "@/lib/marketFiles";
 import type { Advice, Video } from "@/lib/marketVerify";
-import { GENERAL, SEGMENTS, suggestSegments } from "@/lib/personas";
+import { GENERAL, MATCH_LABEL, PRECISE_SIZE, SEGMENTS, suggestSegments, type Match } from "@/lib/personas";
 import type { EpisodeRow } from "@/lib/socialAnalytics";
 
 export const box = "bg-white rounded-3xl border border-brand-border shadow-sm min-w-0";
@@ -163,8 +163,16 @@ function VariantEditor({ dir, v, set, textLabel, placeholder, price, onError, on
 
 const blankInput = (mode: Mode): Input => ({
   mode, name: "", series: "", episode: "", abKind: AB_KINDS[0][0], roastKind: "video", productName: "", size: "", material: "", leadTime: "", cost: null, seconds: null,
-  variants: mode === "ab" ? [emptyVariant("版本 A"), emptyVariant("版本 B")] : mode === "price" ? [emptyVariant("價格 1"), emptyVariant("價格 2")] : [emptyVariant(MODE_LABEL[mode])], plan: "full", segments: [GENERAL], auto: true, split: false,
+  variants: mode === "ab" ? [emptyVariant("版本 A"), emptyVariant("版本 B")] : mode === "price" ? [emptyVariant("價格 1"), emptyVariant("價格 2")] : [emptyVariant(MODE_LABEL[mode])], plan: "full", segments: [GENERAL], auto: true, split: false, sampling: "general", match: "any",
 });
+/** 這份草稿實際會用的受眾設定。受眾建議只看劇本（沒有劇本才看貼文），新增貼文不會讓受眾跳掉 */
+function audienceOf(i: Input) {
+  const domain = domainOf(i), precise = i.sampling === "precise" && i.mode !== "roast";
+  const text = `${i.name} ${i.productName} ${i.variants.map((v) => `${v.text || v.post || ""} ${v.files.map((f) => f.name).join(" ")}`).join(" ")}`;
+  const segments = i.auto && !precise ? suggestSegments(text, domain) : i.segments;
+  return { precise, segments, match: (i.match ?? "any") as Match, query: `?view=audience&segments=${encodeURIComponent(segments.join(","))}&match=${i.match ?? "any"}&mode=${precise ? "precise" : "general"}` };
+}
+interface Audience { total: number; eligible: number; strict: number; precise: { keep: number; add: number; missing: number; reason: string } | null }
 export type Draft = { input: Input; parent?: { id: string; next: number; want: number } };
 /** 新的市調（新增、複製、另存）從 1,000 人開始；重測沿用原版的人數，方便前後比較 */
 const anew = (input: Input): Input => ({ ...input, plan: "full" });
@@ -178,6 +186,15 @@ function NewSurvey({ home, draft, setDraft, onDone }: { home: Home; draft: Draft
   const request = useRef({ id: "", body: "" });
   const i = draft?.input;
   const set = (patch: Partial<Input>) => setDraft((d) => d && { ...d, input: { ...d.input, ...patch } });
+  // 勾選受眾後立刻向後端問符合人數（和實際分析同一套邏輯）
+  const query = i ? audienceOf(i).query : "";
+  const [aud, setAud] = useState<{ query: string; data: Audience } | null>(null);
+  useEffect(() => {
+    if (!query) return;
+    let off = false;
+    const t = setTimeout(() => call(query).then((data) => { if (!off) setAud({ query, data }); }).catch(() => {}), 200);
+    return () => { off = true; clearTimeout(t); };
+  }, [query]);
 
   if (!i) {
     return (
@@ -196,8 +213,11 @@ function NewSurvey({ home, draft, setDraft, onDone }: { home: Home; draft: Draft
   const domain = domainOf(i);
   const all = `${i.name} ${i.productName} ${i.variants.map((v) => `${v.text} ${v.files.map((f) => f.name).join(" ")}`).join(" ")}`;
   const series = i.series || seriesFrom(all), episode = i.episode || episodeFrom(all);
-  const segments = i.auto ? suggestSegments(all, domain) : i.segments;
-  const first = (i.productName || stripTitle(i.variants[0].text).split("\n").find((x) => x.trim()) || i.variants[0].files[0]?.name || "").trim().slice(0, 20);
+  const { precise, segments, match } = audienceOf(i), targets = segments.filter((x) => x !== GENERAL);
+  const a = aud?.query === query ? aud.data : null; // 條件改了、新的人數還沒回來時先不顯示舊數字
+  const blocked = precise ? !targets.length || (!!a?.precise && a.precise.keep + a.precise.add === 0) : a?.eligible === 0;
+  const postOnly = i.mode === "video" && !i.variants[0].text.trim() && !i.variants[0].files.length && !!(i.variants[0].post ?? "").trim();
+  const first = (i.productName || stripTitle(i.variants[0].text).split("\n").find((x) => x.trim()) || (i.variants[0].post ?? "").split("\n").find((x) => x.trim()) || i.variants[0].files[0]?.name || "").trim().slice(0, 20);
   const autoName = [MODE_LABEL[i.mode].replace("市調", ""), series, episode, first].filter(Boolean).join(" ").slice(0, 60);
   const name = named ? i.name : autoName;
   const isPrice = i.mode === "price", abPrice = i.mode === "ab" && i.abKind === "商品價格";
@@ -214,7 +234,7 @@ function NewSurvey({ home, draft, setDraft, onDone }: { home: Home; draft: Draft
     // 價格市調：說明與圖片共用第一組
     const variants = isPrice ? list.map((v) => ({ ...v, label: `NT$${(v.price ?? 0).toLocaleString()}`, text: list[0].text, files: list[0].files })) : abPrice ? list.map((v) => ({ ...v, text: list[0].text, files: list[0].files })) : list;
     // 同樣內容重試沿用同一個編號，內容改過才換新編號
-    const input = { ...i, name, series, episode, segments, variants }, body = JSON.stringify(input);
+    const input = { ...i, name, series, episode, segments, variants, sampling: precise ? "precise" as const : "general" as const, plan: precise ? "full" as const : i.plan, match }, body = JSON.stringify(input);
     if (request.current.body !== body) request.current = { id: crypto.randomUUID(), body };
     try {
       const done = await runAnalyze({ requestId: request.current.id, parentId: draft!.parent?.id, input }, (st) => setStage(STAGES.indexOf(st as (typeof STAGES)[number]) + 1));
@@ -311,6 +331,15 @@ function NewSurvey({ home, draft, setDraft, onDone }: { home: Home; draft: Draft
             ))}
           </div>
         )}
+        {i.mode === "video" && (
+          <div className="space-y-2">
+            <label className="block text-xs font-bold text-brand-muted">社群貼文（選填；和劇本分開評分，互不影響）
+              <textarea rows={3} maxLength={3000} placeholder="要發在 FB／IG 的貼文文字。沒有可以先不填。" className={`${field} mt-1`} value={list[0].post ?? ""} onChange={(e) => setV(0)((x) => ({ ...x, post: e.target.value }))} />
+            </label>
+            {postOnly && <p role="status" className="rounded-xl bg-sky-50 border border-sky-200 p-3 text-xs font-bold text-sky-800">只填了社群貼文：會直接用社群文案市調評估，不會產生劇本分數。</p>}
+            {mixedText(list[0].text) && <p role="status" className="rounded-xl bg-amber-50 border border-amber-200 p-3 text-xs font-bold text-amber-800">劇本欄裡有 Hashtag、「貼文：」或呼籲（按讚、追蹤、分享、下集）。這些在劇本評分不加分也不扣分；如果是貼文內容，請自己移到社群貼文欄。系統不會自動拆開或合併。</p>}
+          </div>
+        )}
         {i.mode === "ab" && !abPrice && list.length < 4 && <button type="button" className={btn} onClick={() => set({ variants: [...list, emptyVariant(`版本 ${"ABCD"[list.length]}`)] })}>＋ 加一個版本</button>}
 
         {domain !== "product" && (
@@ -328,8 +357,42 @@ function NewSurvey({ home, draft, setDraft, onDone }: { home: Home; draft: Draft
           <input className={field} maxLength={80} value={name} onChange={(e) => { setNamed(true); set({ name: e.target.value }); }} />
         </label>
 
+        <fieldset className="rounded-2xl border border-brand-border p-3 space-y-3">
+          <legend className="px-1 text-xs font-black text-brand-dark">受眾與抽樣方式</legend>
+          {i.mode !== "roast" && (
+            <div role="radiogroup" aria-label="抽樣方式" className="grid sm:grid-cols-2 gap-2">
+              <label className={`flex gap-2 rounded-2xl border p-3 cursor-pointer ${!precise ? "border-brand-orange bg-brand-peach-light" : "border-gray-300 bg-white"}`}><input type="radio" name="sampling" className="w-5 h-5 mt-0.5 shrink-0" checked={!precise} onChange={() => set({ sampling: "general" })} /><span><span className="block text-sm font-black text-brand-dark">一般市調</span><span className="text-xs font-semibold text-brand-muted">從原有 {a ? a.total.toLocaleString() : "1,000"} 人中篩選，用所有符合的人，不補人</span></span></label>
+              <label className={`flex gap-2 rounded-2xl border p-3 cursor-pointer ${precise ? "border-brand-orange bg-brand-peach-light" : "border-gray-300 bg-white"}`}><input type="radio" name="sampling" className="w-5 h-5 mt-0.5 shrink-0" checked={precise} onChange={() => set({ sampling: "precise", plan: "full", auto: false, segments: targets })} /><span><span className="block text-sm font-black text-brand-dark">精準市調</span><span className="text-xs font-semibold text-brand-muted">擴充人物庫，抽滿 {PRECISE_SIZE.toLocaleString()} 位符合者</span></span></label>
+            </div>
+          )}
+          <div>
+            <p className="text-xs font-bold text-brand-muted mb-2">目標受眾（可複選；數字是原有人物庫中符合的人數）</p>
+            <div className="flex flex-wrap gap-2">
+              {!precise && <button type="button" aria-pressed={i.auto} onClick={() => set({ auto: true })} className={`${btn} ${i.auto ? "!bg-brand-dark !text-white" : ""}`}>自動選擇</button>}
+              {SEGMENTS.slice(precise ? 1 : 0).map(([s]) => { const on = segments.includes(s); return <button key={s} type="button" aria-pressed={on} onClick={() => { const next = i.auto && !precise ? [s] : on ? segments.filter((x) => x !== s) : [...segments.filter((x) => precise || (x !== GENERAL && s !== GENERAL)), s]; set({ auto: false, segments: next.length || precise ? next : [GENERAL] }); }} className={`${btn} ${on ? "!border-brand-orange !bg-brand-peach-light" : ""}`}>{on ? "✓ " : ""}{s} {(i.mode === "roast" ? home.personas.strict : home.personas.counts)[s] ?? 0}</button>; })}
+            </div>
+          </div>
+          {targets.length > 1 && (
+            <div role="radiogroup" aria-label="多個受眾怎麼算" className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs font-bold text-brand-dark">
+              <span>選了 {targets.length} 個受眾：</span>
+              {(["any", "all"] as const).map((m) => <label key={m} className="flex items-center gap-2 min-h-[36px]"><input type="radio" name="match" className="w-5 h-5" checked={match === m} onChange={() => set({ match: m })} />{MATCH_LABEL[m]}</label>)}
+            </div>
+          )}
+          <div role="status" aria-live="polite" className="text-xs font-bold space-y-1">
+            {precise && !targets.length ? <p className="text-amber-800">⚠ 精準市調要先勾選目標受眾。</p> : !a ? <p className="text-brand-muted">計算符合人數中…</p> : precise && a.precise ? <>
+              <p className="text-brand-dark">原庫符合 {a.precise.keep.toLocaleString()} 位，全部保留；預計再生成 {a.precise.add.toLocaleString()} 位符合條件的合成人物，主樣本共 {(a.precise.keep + a.precise.add).toLocaleString()} 位。</p>
+              {a.precise.missing > 0 && <p className="text-amber-800">⚠ 湊不滿 {PRECISE_SIZE.toLocaleString()} 位，還缺 {a.precise.missing.toLocaleString()} 位：{a.precise.reason}。系統不會放寬條件；可以調整條件，或 <button type="button" className="underline" onClick={() => set({ sampling: "general" })}>改用一般市調</button>。</p>}
+              <p className="text-brand-muted">擴充人物用固定種子生成，不寫回原庫；毒舌審查的 100 位另外計算。{DISCLAIMER}</p>
+            </> : <>
+              <p className="text-brand-dark">{i.mode === "roast" ? `符合的嚴格型受眾 ${a.strict.toLocaleString()} 位，最多抽 100 位。` : `符合 ${a.eligible.toLocaleString()} 位${i.plan === "quick" ? "，快速市調最多抽 100 位" : "，全部使用"}。`}{a.total !== 1000 && `（原有人物庫目前是 ${a.total.toLocaleString()} 位，不是 1,000 位）`}</p>
+              {a.eligible === 0 && <p className="text-amber-800">⚠ 沒有符合的人，請調整條件。系統不會改抽全體，也不會給零分。</p>}
+              {i.mode !== "roast" && a.eligible > 0 && a.eligible < PRECISE_SIZE && targets.length > 0 && <p className="text-brand-muted">不到 {PRECISE_SIZE.toLocaleString()} 位。要補滿可以 <button type="button" className="underline font-black text-brand-dark" onClick={() => set({ sampling: "precise", plan: "full", auto: false, segments: targets })}>改用精準市調</button>（已填的內容都會保留）。</p>}
+            </>}
+          </div>
+        </fieldset>
+
         <details>
-          <summary className="cursor-pointer text-xs font-bold text-brand-muted">更多選項：{i.mode === "roast" ? "100 位嚴格型受眾" : i.plan === "quick" ? "快速 100 人（手動選擇）＋毒舌審查 100 人" : "1,000 人（預設）＋毒舌審查 100 人"}・{segments.join("、")}{i.auto ? "（自動選擇）" : ""}</summary>
+          <summary className="cursor-pointer text-xs font-bold text-brand-muted">更多選項：{i.mode === "roast" ? "100 位嚴格型受眾" : precise ? "精準市調 1,000 位＋毒舌審查 100 人" : i.plan === "quick" ? "快速 100 人（手動選擇）＋毒舌審查 100 人" : "1,000 人（預設）＋毒舌審查 100 人"}・{segments.join("、") || "尚未選受眾"}{i.auto && !precise ? "（自動選擇）" : ""}</summary>
           <div className="pt-3 space-y-4">
             {domain === "product" && (
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
@@ -338,18 +401,11 @@ function NewSurvey({ home, draft, setDraft, onDone }: { home: Home; draft: Draft
               </div>
             )}
             {domain === "video" && <label className="block text-xs font-bold text-brand-muted">預計片長（秒；不填就依字數估計）<input type="number" min={1} className={`${field} !w-40 block`} value={i.seconds ?? ""} onChange={(e) => set({ seconds: e.target.value === "" ? null : Number(e.target.value) })} /></label>}
-            {i.mode !== "roast" && (
+            {i.mode !== "roast" && !precise && (
               <div role="group" aria-label="分析方式" className="grid sm:grid-cols-2 gap-2">
                 {([["full", "標準市調（預設）", "1,000 位虛擬消費者，本地規則運算，免費"], ["quick", "快速市調", "只用 100 位；需要時才手動選"]] as const).map(([k, l, s]) => <button key={k} type="button" aria-pressed={i.plan === k} onClick={() => set({ plan: k })} className={`rounded-2xl border p-3 text-left ${i.plan === k ? "border-brand-orange bg-brand-peach-light" : "border-gray-300 bg-white"}`}><span className="block text-sm font-black text-brand-dark">{l}</span><span className="text-xs font-semibold text-brand-muted">{s}</span></button>)}
               </div>
             )}
-            <div>
-              <p className="text-xs font-bold text-brand-muted mb-2">受眾（可複選；數字是人物資料庫中符合的人數）</p>
-              <div className="flex flex-wrap gap-2">
-                <button type="button" aria-pressed={i.auto} onClick={() => set({ auto: true })} className={`${btn} ${i.auto ? "!bg-brand-dark !text-white" : ""}`}>自動選擇</button>
-                {SEGMENTS.map(([s]) => { const on = segments.includes(s); return <button key={s} type="button" aria-pressed={on} onClick={() => { const next = i.auto ? [s] : on ? segments.filter((x) => x !== s) : [...segments, s]; set({ auto: false, segments: next.length ? next : [GENERAL] }); }} className={`${btn} ${on ? "!border-brand-orange !bg-brand-peach-light" : ""}`}>{s} {(i.mode === "roast" ? home.personas.strict : home.personas.counts)[s] ?? 0}</button>; })}
-              </div>
-            </div>
             {i.mode === "ab" && <label className="flex items-center gap-2 text-xs font-bold text-brand-dark min-h-[44px]"><input type="checkbox" className="w-5 h-5" checked={i.split} onChange={(e) => set({ split: e.target.checked })} />隨機分組（預設是同一批人看所有版本，比較公平）</label>}
           </div>
         </details>
@@ -362,8 +418,8 @@ function NewSurvey({ home, draft, setDraft, onDone }: { home: Home; draft: Draft
         </ol>
       )}
       <div className="sticky bottom-3 z-10 flex flex-col sm:flex-row sm:items-center gap-2 rounded-3xl bg-white/95 border border-brand-border shadow-sm p-3">
-        <button type="button" className={`${primary} w-full sm:w-auto`} disabled={busy} onClick={start}>{busy ? "分析中…" : "開始 AI 市調"}</button>
-        <span className="text-[11px] font-semibold text-brand-muted text-center sm:text-left">{i.mode === "roast" ? "100 位嚴格型受眾" : `${i.plan === "quick" ? "100" : "1,000"} 位虛擬消費者＋100 位毒舌審查`}｜本地規則運算，預估費用 NT$0，不會呼叫付費 AI</span>
+        <button type="button" className={`${primary} w-full sm:w-auto`} disabled={busy || blocked} onClick={start}>{busy ? "分析中…" : "開始 AI 市調"}</button>
+        <span className="text-[11px] font-semibold text-brand-muted text-center sm:text-left">{i.mode === "roast" ? "100 位嚴格型受眾" : precise ? "精準市調：1,000 位符合者（原庫＋合成）＋100 位毒舌審查" : `${i.plan === "quick" ? "100" : "1,000"} 位虛擬消費者＋100 位毒舌審查`}｜本地規則運算，預估費用 NT$0，不會呼叫付費 AI</span>
       </div>
     </div>
   );

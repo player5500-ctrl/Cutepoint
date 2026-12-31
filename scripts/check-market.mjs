@@ -38,7 +38,8 @@ await t("Excel 寫出再讀回一致；個資欄位略過；錯誤列不匯入",
 });
 await t("V1.0／V1.1 權重與手算一致；未評估不當 0 分", () => {
   const s = Object.fromEntries(M.VIDEO_DIMS.map((d, i) => [d.key, (i + 1) * 10]));
-  const [v11, v10] = M.modelsOf("video");
+  const [v12, v11, v10] = M.modelsOf("video");
+  assert.deepEqual([v12.id, v12.weights, v12.legacy, v11.legacy, v10.legacy], ["V1.2", v11.weights, undefined, true, true]); // V1.2 沿用 V1.1 的九項順序與權重
   assert.deepEqual([v10.weights, v11.weights].map((w) => w.reduce((a, b) => a + b)), [100, 100]);
   // V1.0：10*.2+20*.15+30*.15+40*.15+50*.1+60*.1+70*.05+80*.05+90*.05
   assert.equal(M.weighted(v10, s).score, 38.5);
@@ -238,7 +239,8 @@ await t("C：關鍵字沒命中不斷言沒有反轉；影片建議不建議片�
     const r = await M.runRule(input({ mode: "video", series: "鳥有歪理", seconds: 8, variants: [{ text }] }), opt);
     const all = JSON.stringify([r.variants[0], r.checks]);
     assert.ok(all.includes("文字規則未辨識反轉") && !/找不到反轉|沒有反轉|第 [\d.]+ 秒|結尾用固定台詞/.test(all), text);
-    assert.ok(all.includes("可在貼文補上分享對象") && all.includes("片尾不用加"), text);
+    // V1.2：劇本的建議裡不會叫人加分享、追蹤、標記或下集預告
+    assert.ok(!/標記朋友|預告下一集|片尾|追蹤我|分享給|可在貼文補上分享對象/.test(JSON.stringify(r.variants[0].dims) + r.variants[0].topFix), text);
   }
 });
 await t("D：成效只屬於指定版本；未滿 72 小時待收集；真零值保留", async () => {
@@ -275,7 +277,7 @@ await t("樣本設定：預設 1,000 人、毒舌審查另跑 100 人、不足�
   assert.deepEqual([x.strict.n, x.main.n], [100, 1000]);
   assert.notEqual(x.strict.score, x.main.score);
   assert.equal(x.scores[r.model], x.main.score);
-  assert.ok(r.limits.some((l) => l.includes("實際模擬 1,000 位")) && r.limits.some((l) => l.includes("毒舌審查另外用 100 位")) && r.limits.some((l) => l.includes("固定分層抽樣")));
+  assert.ok(r.limits.some((l) => l.includes("實際模擬 1,000 位")) && r.limits.some((l) => l.includes("毒舌審查另外用原庫的 100 位")) && r.limits.some((l) => l.includes("固定分層抽樣")));
   // 族群反應不再只取 100 人
   assert.ok(x.segments.some((s) => s.n > 100) && x.segments.every((s) => s.n === people.filter(P.SEGMENTS.find((g) => g[0] === s.name)[1]).length));
   // 受眾篩選後不足 1,000：用實際人數，並說明原因
@@ -302,7 +304,10 @@ await t("規則改稿：B05 刪掉開頭鋪陳；只刪或搬既有句子，不�
   const { w } = await rewrite(bird(B05));
   assert.equal(w.text, "Q醬：四隻鳥今天好安靜……完了！牠們又在幹嘛？！");
   assert.deepEqual([w.op, w.dim, w.changes[0].from, w.changes[0].to], ["刪除開頭鋪陳", "前1秒吸睛程度", "凡事要往好處想。", "刪除"]);
-  assert.ok(w.basis && w.changes[0].why && w.skipped.includes("分享意願") && w.roast); // 有依據、說明沒處理的問題、帶上毒舌回饋
+  assert.ok(w.basis && w.changes[0].why && typeof w.skipped === "string" && w.roast); // 有依據、帶上毒舌回饋
+  // 舊紀錄（V1.1 時排第一的是分享意願）：改處理能安全修改的開頭，並說明沒處理哪一個
+  const oldDims = M.ruleDims(input(bird(B05)), { text: B05, files: [], label: "", price: null }, true).map((d) => (d.key === "share" ? { ...d, score: 40 } : d));
+  assert.ok(M.ruleRewrite(input(bird(B05)), { text: B05, files: [], label: "", price: null }, { dims: oldDims, roast: [] }).skipped.includes("需要新增內容"));
   // 標題行保留；不是寫死集數或台詞：換角色、換開頭一樣適用
   assert.equal((await rewrite(bird(`鳥有歪理 B05\n${B05}`))).w.text, "鳥有歪理 B05\nQ醬：四隻鳥今天好安靜……完了！牠們又在幹嘛？！");
   assert.equal((await rewrite(bird("PIPI：做鳥要有原則。點心呢？！誰拿走了？"))).w.text, "PIPI：點心呢？！誰拿走了？");
@@ -360,13 +365,14 @@ await t("改稿重測：來源版本可查、只比指定素材、模型分列�
   const mk = async (i, no, from) => { const inp = input(i), r = await M.runRule(inp, opt); if (from) r.limits.push(M.sourceLine(...from)); return { no, at: "", input: inp, fingerprint: "", results: [r] }; };
   const v1 = await mk(bird(B05, { plan: "quick" }), 1), v2 = await mk(bird("完全不同的第二版，為什麼？", { plan: "quick" }), 2);
   const v3 = await mk(bird(M.ruleRewrite(v1.input, v1.input.variants[0], v1.results[0].variants[0]).text, { plan: "quick" }), 3, [1, "規則改稿", ""]);
-  assert.deepEqual([M.sourceOf(v3), M.sourceOf(v2), M.sourceOf(M.pilotProject("B01", "x", 79.3, "", "s").versions[0])], [{ no: 1, how: "規則改稿", label: "" }, null, null]);
-  assert.deepEqual(M.sourceOf({ results: [{ limits: [M.sourceLine(2, "手動修改", "C2｜特別版")] }] }), { no: 2, how: "手動修改", label: "C2｜特別版" });
+  assert.deepEqual([M.sourceOf(v3), M.sourceOf(v2), M.sourceOf(M.pilotProject("B01", "x", 79.3, "", "s").versions[0])], [{ no: 1, how: "規則改稿", label: "", field: "" }, null, null]);
+  assert.deepEqual(M.sourceOf({ results: [{ limits: [M.sourceLine(2, "手動修改", "C2｜特別版")] }] }), { no: 2, how: "手動修改", label: "C2｜特別版", field: "" });
+  assert.deepEqual(M.sourceOf({ results: [{ limits: [M.sourceLine(3, "規則改稿＋手動修改", "乙", "社群貼文")] }] }), { no: 3, how: "規則改稿＋手動修改", label: "乙", field: "社群貼文" });
   const d = M.diffVersions(v1, v3);
-  assert.deepEqual([d.differs, d.scores.map((s) => s.model), d.texts.before, d.pending], [[], ["V1.1", "V1.0"], B05, false]);
+  assert.deepEqual([d.differs, d.scores.map((s) => s.model), d.texts.before, d.pending], [[], ["V1.2", "V1.1", "V1.0"], B05, false]);
   assert.ok(d.scores.every((s) => typeof s.before === "number" && typeof s.after === "number") && d.before === v1.results[0].score && d.after === v3.results[0].score); // 持平或退步都照實列
   // 原版有 ChatGPT 評分、新版還沒有：標示待評估，V1.0／V1.1 沒測的留空
-  v1.results.push({ ...v1.results[0], method: "ai_group", variants: [{ ...v1.results[0].variants[0], scores: { "V1.1": 70, "V1.0": null } }] });
+  v1.results.push({ ...v1.results[0], method: "ai_group", variants: [{ ...v1.results[0].variants[0], scores: { "V1.2": 70, "V1.1": null, "V1.0": null } }] });
   assert.equal(M.diffVersions(v1, v3).pending, true);
   // 改用 1,000 人重測：列出差異，不判高下
   const big = await mk(bird(v3.input.variants[0].text), 4, [1, "規則改稿", ""]);
@@ -379,5 +385,191 @@ await t("改稿重測：來源版本可查、只比指定素材、模型分列�
   assert.equal(a2.input.variants[0].text, a1.input.variants[0].text);
   assert.deepEqual(a2.results[0].variants[0].scores, a1.results[0].variants[0].scores);
   assert.equal(M.diffVersions(a1, a2, "不存在"), null);
+});
+// ---------- 抽樣方式：一般（只用原庫）／精準（擴充到 1,000 位符合者） ----------
+// 固定測試庫：1,000 位，其中剛好 137 位養鳥
+const lib = (() => { let need = 137 - P.inSegments(people, ["養鳥族群"]).length; return people.map((p) => (need > 0 && p.pet === "無" && need-- ? { ...p, pet: "鳥", petYears: 2 } : p)); })();
+const libOpt = { ...opt, personas: lib };
+const birdsOnly = (x = {}) => input({ mode: "copy", auto: false, segments: ["養鳥族群"], variants: [{ text: "你家鳥寶也會這樣嗎？留言告訴我" }], ...x });
+await t("抽樣：137 位符合 → 一般 137、快速 100、精準 1,000 且全部符合；原庫不變", async () => {
+  const frozen = JSON.stringify(lib);
+  assert.deepEqual([lib.length, P.inSegments(lib, ["養鳥族群"]).length], [1000, 137]);
+  const g = await M.runRule(birdsOnly(), libOpt), q = await M.runRule(birdsOnly({ plan: "quick" }), libOpt), z = await M.runRule(birdsOnly({ sampling: "precise" }), libOpt);
+  assert.deepEqual([g.n, g.want, g.eligible, g.short, g.sample.mode, g.sample.base, g.sample.extra], [137, 1000, 137, true, "general", 137, 0]);
+  assert.deepEqual([q.n, q.want, q.sample.base], [100, 100, 100]);
+  assert.deepEqual([z.n, z.want, z.eligible, z.short, z.sample.mode, z.sample.base, z.sample.extra, z.sample.gen, z.sample.total], [1000, 1000, 137, false, "precise", 137, 863, P.GENERATOR, 1000]);
+  const ex = P.expandPersonas(lib, ["養鳥族群"], "any");
+  assert.ok(ex.people.every((p) => /鳥|鸚鵡/.test(p.pet)) && ex.people.slice(137).every(P.plausible)); // 全部符合條件，擴充人物欄位彼此合理
+  assert.deepEqual(ex.people.slice(0, 137).map((p) => p.id).sort(), P.inSegments(lib, ["養鳥族群"]).map((p) => p.id).sort()); // 原庫符合的全部保留
+  assert.ok(ex.people.slice(137).every((p) => p.id.startsWith("PX-")) && new Set(ex.people.map((p) => p.id)).size === 1000 && new Set(ex.people.map(P.personaKey)).size === 1000); // 獨立編號、沒有重複人物
+  assert.ok(new Set(ex.people.slice(137).map((p) => p.type)).size === 10 && new Set(ex.people.slice(137).map((p) => P.ageBand(p.age))).size === 6); // 保留群體內差異
+  assert.equal(JSON.stringify(lib), frozen); // 原庫唯讀
+  assert.deepEqual(P.quotaDiff(people), []); // 原庫 1,000 人的配額檢查沒有放寬
+  // 毒舌 100 位另計：來自原庫的嚴格型，不算進 1,000；重疊人數照實標示
+  const x = z.variants[0], strictIds = new Set(P.sample(lib.filter(P.isStrict), 100).map((p) => p.id));
+  assert.deepEqual([x.strict.n, x.main.n, z.sample.overlap], [100, 1000, ex.people.filter((p) => strictIds.has(p.id)).length]);
+  assert.ok(z.limits.some((l) => l.includes("原庫 137 位＋擴充 863 位") && l.includes("抽樣識別碼")) && z.limits.includes(M.DISCLAIMER) && !JSON.stringify(z.limits).includes("1,000 次"));
+  // 抽樣不隨文案內容改變；同條件重跑是同一批人、同樣順序
+  const z2 = await M.runRule(birdsOnly({ sampling: "precise", variants: [{ text: "完全不同的另一則貼文內容，留言告訴我" }] }), { ...libOpt, id: "other" });
+  assert.deepEqual([z2.sample.id, z2.sample.seed], [z.sample.id, z.sample.seed]);
+  assert.equal(JSON.stringify(P.expandPersonas(lib, ["養鳥族群"], "any").people), JSON.stringify(ex.people));
+  // 精準一律 1,000：殘留的快速設定會被清掉；沒指定目標直接擋下
+  assert.equal(birdsOnly({ sampling: "precise", plan: "quick" }).plan, "full");
+  assert.throws(() => input({ mode: "copy", sampling: "precise", variants: [{ text: "沒有指定受眾的貼文" }] }), /先指定目標受眾/);
+  assert.equal(input({ mode: "roast", sampling: "precise", segments: ["養鳥族群"], variants: [{ text: "毒舌市調不適用精準" }] }).sampling, "general");
+});
+await t("抽樣：0 符合、少於 100、全符合、條件衝突、精準不足、重複人物、匯入的人物庫", async () => {
+  // 0 符合：不計分、不改抽全體
+  await assert.rejects(M.runRule(birdsOnly({ match: "all", segments: ["養鳥族群", "非寵物飼主"] }), libOpt), (e) => e instanceof M.EmptySample && /調整受眾條件/.test(e.message));
+  // 少於 100：一般與快速都只用實際符合的人
+  const few = P.inSegments(lib, ["養鳥族群", "水晶塔羅興趣族群"], "all").length;
+  assert.ok(few > 0 && few < 100);
+  for (const plan of ["full", "quick"]) assert.equal((await M.runRule(birdsOnly({ plan, match: "all", segments: ["養鳥族群", "水晶塔羅興趣族群"] }), libOpt)).n, few);
+  // 任一／全部用同一個比對函式；全符合時精準不用補人
+  assert.ok(P.inSegments(lib, ["養鳥族群", "水晶塔羅興趣族群"], "any").length > few);
+  const all = await M.runRule(birdsOnly({ sampling: "precise", segments: ["寵物飼主", "非寵物飼主"] }), libOpt);
+  assert.deepEqual([all.n, all.sample.base, all.sample.extra], [1000, 1000, 0]);
+  assert.equal((await M.runRule(input({ mode: "copy", variants: [{ text: "不篩選就用原庫全部的人" }] }), libOpt)).n, 1000);
+  // 條件衝突：照實回報，不默默換條件
+  const clash = P.expandPersonas(lib, ["養鳥族群", "非寵物飼主"], "all");
+  assert.deepEqual([clash.people.length, clash.missing], [0, 1000]);
+  assert.ok(clash.reason.includes("矛盾"));
+  await assert.rejects(M.runRule(birdsOnly({ sampling: "precise", match: "all", segments: ["養鳥族群", "非寵物飼主"] }), libOpt), (e) => e instanceof M.EmptySample && /矛盾/.test(e.message));
+  assert.ok(P.expandPersonas(lib, ["小資族", "中高消費能力族群"], "all").reason.includes("矛盾"));
+  // 稀少的組合用條件生成也湊得滿，而且每個人都同時符合
+  const rare = P.expandPersonas(lib, ["養鳥族群", "中高消費能力族群", "水晶塔羅興趣族群"], "all");
+  assert.ok(rare.people.length === 1000 && rare.people.every((p) => /鳥/.test(p.pet) && p.income >= 70000 && p.interests.includes("水晶塔羅")));
+  // 精準不足（把批次上限調小來模擬）：回報實際人數、缺口與原因，不冒充完成
+  const short = P.expandPersonas(lib, ["養鳥族群"], "any", 1000, 100, 3);
+  assert.ok(short.people.length < 1000 && short.missing === 1000 - short.people.length && short.reason.includes("仍不足"));
+  assert.ok(M.shortReason({ want: 1000, eligible: 137, n: short.people.length, segments: ["養鳥族群"], sample: { mode: "precise", reason: short.reason } }).includes(`缺 ${short.missing.toLocaleString("en-US")} 位`));
+  // 重複人物：原庫裡已經有一個「只有編號姓名不同」的人時，擴充結果不會再出現同樣的人
+  const twin = { ...P.expandPersonas(lib, ["養鳥族群"], "any").people[500], id: "DUP-1", name: "換個名字" };
+  const got = P.expandPersonas([...lib, twin], ["養鳥族群"], "any");
+  assert.equal(got.people.filter((p) => P.personaKey(p) === P.personaKey(twin)).length, 1);
+  assert.equal(got.people.filter((p) => P.personaKey(p) === P.personaKey(twin))[0].id, "DUP-1");
+  // 匯入的人物庫（例如 300 人）一樣只當原庫用；一般市調照實顯示不足，精準由原庫符合者＋擴充組成
+  const small = lib.slice(0, 300), sb = P.inSegments(small, ["養鳥族群"]).length;
+  const g = await M.runRule(birdsOnly(), { ...opt, personas: small }), z = await M.runRule(birdsOnly({ sampling: "precise" }), { ...opt, personas: small });
+  assert.deepEqual([g.n, g.sample.total, z.n, z.sample.base, z.sample.extra], [sb, 300, 1000, sb, 1000 - sb]);
+  // 配對 AB：兩版同一批人；隨機分組時各組人數照實列出，不宣稱每版 1,000
+  const ab = (x) => M.runRule(input({ mode: "ab", abKind: "社群文案", auto: false, sampling: "precise", segments: ["養鳥族群"], variants: [{ label: "A", text: "你家鳥寶也會這樣嗎？留言告訴我" }, { label: "B", text: "新作品完成了，歡迎留言" }], ...x }), libOpt);
+  const paired = await ab({}), split = await ab({ split: true });
+  assert.deepEqual([paired.variants[0].main.n, paired.variants[1].main.n], [1000, 1000]);
+  assert.ok(split.groups.A.length + split.groups.B.length === 1000 && split.limits.some((l) => l.includes(`A ${split.groups.A.length} 位`) && l.includes("不是每個版本都有")));
+  // 舊紀錄沒有抽樣設定：標示未知，不臆測；改了抽樣方式就不能直接比
+  const old = { ...g, sample: undefined };
+  assert.ok(M.diffConditions(old, g).some((l) => l.includes("設定未知")) && M.diffConditions(g, await M.runRule(birdsOnly({ sampling: "precise" }), libOpt)).some((l) => l.startsWith("受眾") || l.startsWith("抽樣方式")));
+});
+
+// ---------- 劇本與社群貼文分開評分 ----------
+const SCRIPT = "Q醬：四隻鳥今天好安靜……完了！牠們又在幹嘛？！", POST_A = "家裡突然好安靜。", POST_B = "你家毛孩突然安靜時，你第一個衝去檢查哪裡？標記那個最懂的人！";
+const duo = (text, post, x = {}) => M.runRule(input({ mode: "video", series: "鳥有歪理", auto: false, segments: ["養鳥族群", "短影音娛樂觀眾"], variants: [{ text, post }], ...x }), opt);
+const scriptOf = (r) => JSON.stringify([r.variants[0].dims, r.variants[0].scores, r.variants[0].topFix, r.variants[0].worst, r.variants[0].fixes, r.variants[0].roast, r.sample.id, r.n, r.score, r.level, r.checks]);
+await t("劇本與貼文隔離：貼文不影響劇本的九項、總分、建議與樣本；劇本也不影響貼文", async () => {
+  const none = await duo(SCRIPT, ""), a = await duo(SCRIPT, POST_A), b = await duo(SCRIPT, POST_B);
+  assert.equal(scriptOf(a), scriptOf(none));
+  assert.equal(scriptOf(b), scriptOf(none));
+  assert.equal(none.variants[0].post, undefined); // 沒有貼文：沒有文案結果（不是 0 分）
+  assert.deepEqual(Object.keys(a.variants[0].post.scores), ["C1.1", "C1.0"]);
+  assert.ok(b.variants[0].post.scores["C1.1"] > a.variants[0].post.scores["C1.1"] && a.variants[0].post.main.n === a.n);
+  assert.ok(a.limits.some((l) => l.includes("分開評分")) && !("post" in none.variants[0]));
+  // 固定貼文、換劇本（不同角色、非鳥類題材）：文案結果逐字相同
+  for (const other of ["JOJO：為什麼上班這麼累？\n老闆：因為你還沒下班。", "店長：今天的咖啡賣完了。\n客人：那我明天再來，結果明天也賣完。"]) assert.equal(JSON.stringify((await duo(other, POST_A)).variants[0].post), JSON.stringify(a.variants[0].post), other);
+  // 貼文結果和「同一則文字單獨跑文案市調」完全相同：沒有偷讀劇本
+  const alone = await M.runRule(input({ mode: "copy", series: "鳥有歪理", auto: false, segments: ["養鳥族群", "短影音娛樂觀眾"], variants: [{ text: POST_B }] }), opt);
+  assert.deepEqual(b.variants[0].post.dims, alone.variants[0].dims);
+  // 只填貼文：直接走文案流程；只有 MP4：不給分、不推測劇情；空白貼文視為沒填
+  const only = input({ mode: "video", variants: [{ text: "", post: POST_B }] });
+  assert.deepEqual([only.mode, only.variants[0].text, only.variants[0].post], ["copy", POST_B, undefined]);
+  const mp4 = await M.runRule(input({ mode: "video", variants: [{ text: "", files: [{ path: "x", name: "a.mp4", kind: "video", size: 1, seconds: 8 }] }] }), opt);
+  assert.deepEqual([mp4.score, mp4.variants[0].post], [null, undefined]);
+  assert.equal(input({ mode: "video", variants: [{ text: SCRIPT, post: "   " }] }).variants[0].post, undefined);
+  assert.equal(input({ mode: "ab", abKind: "影片劇本", variants: [{ text: SCRIPT, post: POST_A }, { text: "另一版劇本，為什麼？" }] }).variants[0].post, undefined); // 這次只有短影音市調有貼文欄
+  // 混在同一欄：只提醒，不拆不併
+  assert.ok(M.mixedText(`${SCRIPT}\n#鳥有歪理 記得追蹤`) && M.mixedText("貼文：家裡好安靜") && !M.mixedText(SCRIPT) && !M.mixedText("JOJO：我朋友和同事都說我很吵。"));
+});
+await t("V1.2：口號不加分、沒口號不扣分；量尺和舊模型一樣；舊模型分數照舊規則", async () => {
+  const dims = async (text, series) => Object.fromEntries((await M.runRule(input({ mode: "video", series, variants: [{ text }] }), opt)).variants[0].dims.map((d) => [d.key, d.score]));
+  for (const base of [SCRIPT, "JOJO：為什麼上班這麼累？\n老闆：因為你還沒下班。", "店長：今天的咖啡賣完了。客人：那我明天再來。"]) for (const series of ["鳥有歪理", ""]) {
+    const a = await dims(base, series);
+    for (const cta of ["\n記得按讚追蹤分享", "記得按讚追蹤分享給朋友，下集待續 #鳥有歪理", "\n快標記你的朋友，留言告訴我，點連結購買"]) {
+      const b = await dims(base + cta, series);
+      assert.ok(b.share <= a.share && b.follow <= a.follow, `${base}${cta}`);
+    }
+  }
+  // 劇情裡正常出現的朋友、同事不會被當成口號刪掉
+  const talk = (t) => M.ruleDims(input({ mode: "video", variants: [{ text: t }] }), { text: t, files: [], label: "", price: null });
+  assert.ok(talk("JOJO：我朋友今天又遲到。\n結果同事說他根本沒來！").find((d) => d.key === "share").good.some((g) => g.includes("生活情境")));
+  // V1.2 的轉傳潛力、期待感不看口號字眼：規則說明與建議裡都沒有
+  const r = await duo("大家好今天要介紹換羽期間的照護方式以及注意事項和各種細節還有更多更多內容", "");
+  const two = r.variants[0].dims.filter((d) => ["share", "follow"].includes(d.key));
+  assert.deepEqual(two.map((d) => d.label), ["內容轉傳潛力", "角色／系列期待感"]);
+  assert.ok(!/分享|追蹤|標記|下集|按讚|留言|Hashtag|購買/.test(JSON.stringify(two)));
+  // 量尺：滿分沒有變低（轉傳 86、期待 82），也不是無條件送分（什麼都沒中就是基礎分 46）
+  const top = "JOJO：為什麼今天又加班？\n結果朋友說不用。", low = "嗯嗯嗯嗯嗯嗯嗯嗯嗯嗯嗯嗯嗯嗯嗯嗯嗯嗯嗯嗯嗯嗯嗯嗯嗯嗯嗯嗯嗯嗯嗯嗯嗯嗯嗯嗯嗯嗯嗯嗯嗯嗯嗯嗯嗯嗯嗯嗯嗯嗯嗯嗯嗯嗯嗯嗯嗯嗯嗯嗯嗯嗯嗯嗯嗯嗯嗯嗯嗯嗯";
+  const base = (text, legacy, series = "鳥有歪理") => Object.fromEntries(M.ruleDims(input({ mode: "video", series, variants: [{ text }] }), { text, files: [], label: "", price: null }, legacy).map((d) => [d.key, d.score]));
+  assert.deepEqual([base(top, false).share, base(top, false).follow, base(`${top}\n下集待續`, true).share, base(`${top}\n下集待續`, true).follow], [86, 82, 86, 82]);
+  assert.deepEqual([base(low, false, "").share, base(low, false, "").follow], [46, 46]);
+  // 新結果同時列出 V1.2 與舊模型對照；舊模型的分數會受口號影響（那是舊規則），V1.2 不會
+  const plain = await duo(SCRIPT, ""), loud = await duo(`${SCRIPT}\n記得分享給朋友，下集待續`, "");
+  assert.deepEqual([Object.keys(plain.variants[0].scores), plain.model], [["V1.2", "V1.1", "V1.0"], "V1.2"]);
+  assert.ok(loud.variants[0].scores["V1.1"] > plain.variants[0].scores["V1.1"]);
+  assert.ok(loud.variants[0].dims.find((d) => d.key === "share").score <= plain.variants[0].dims.find((d) => d.key === "share").score);
+  // 文案 C1.1：只喊「快分享」拿不到互動引導與分享理由的高分；自然提問＋對象才有
+  const cdim = (text, legacy) => Object.fromEntries(M.ruleDims(input({ mode: "copy", variants: [{ text }] }), { text, files: [], label: "", price: null }, legacy).map((d) => [d.key, d.score]));
+  assert.deepEqual([cdim("新作品完成了，快分享！", false).cta, cdim("新作品完成了，快分享！", false).share, cdim("新作品完成了，快分享！", true).cta], [60, 46, 74]);
+  assert.deepEqual([cdim(POST_B, false).cta, cdim(`${POST_B}結果竟然在睡覺。那個朋友懂。`, false).share], [74, 76]);
+});
+await t("ChatGPT：劇本、貼文各一份指令與結果；錯欄、錯版、錯作品都拒收", async () => {
+  const r = await duo(SCRIPT, POST_B), i = input({ mode: "video", series: "鳥有歪理", auto: false, segments: ["養鳥族群", "短影音娛樂觀眾"], variants: [{ text: SCRIPT, post: POST_B }] }), salt = "work-1:1";
+  const ps = M.buildPrompt(i, people.slice(0, 50), "script", salt), pp = M.buildPrompt(i, people.slice(0, 50), "post", salt);
+  assert.ok(ps.includes(JSON.stringify(SCRIPT)) && !ps.includes("標記那個最懂的人") && ps.includes('"kind":"劇本"') && ps.includes('"model":"V1.2"') && ps.includes('"scale":"0-100"') && ps.includes("不扣分"));
+  assert.ok(pp.includes("標記那個最懂的人") && !pp.includes("四隻鳥今天好安靜") && pp.includes('"kind":"社群貼文"') && pp.includes('"model":"C1.1"') && pp.includes("看不到劇本"));
+  const vd = Object.fromEntries(M.VIDEO_DIMS.map((d) => [d.key, 80])), cd = Object.fromEntries(M.COPY_DIMS.map((d) => [d.key, 60]));
+  const sj = (x = {}) => JSON.stringify({ kind: "劇本", model: "V1.2", scale: "0-100", testKey: M.testKey(i, "script", salt), variants: [{ dims: vd }], ...x });
+  const pj = (x = {}) => JSON.stringify({ kind: "社群貼文", model: "C1.1", scale: "0-100", testKey: M.testKey(i, "post", salt), variants: [{ dims: cd }], ...x });
+  const s = M.parsePaste(sj(), i, r, opt, "script", salt), q = M.parsePaste(pj(), i, r, opt, "post", salt);
+  assert.deepEqual([s.part, s.score, s.variants[0].scores, q.part, q.model, q.variants[0].scores], [undefined, 80, { "V1.2": 80, "V1.1": null, "V1.0": null }, "post", "C1.1", { "C1.1": 60, "C1.0": null }]); // 不拿新量尺的分數去換算舊模型
+  assert.throws(() => M.parsePaste(pj(), i, r, opt, "script", salt), /不能貼到「劇本」/); // 文案結果貼進劇本
+  assert.throws(() => M.parsePaste(sj(), i, r, opt, "post", salt), /不能貼到「社群貼文」/);
+  assert.throws(() => M.parsePaste(pj({ kind: "劇本", model: "V1.2", testKey: M.testKey(i, "script", salt) }), i, r, opt, "script", salt), /對不上/); // 標成劇本、內容其實是文案項目
+  assert.throws(() => M.parsePaste(sj({ kind: undefined }), i, r, opt, "script", salt), /缺 kind/);
+  assert.throws(() => M.parsePaste(pj(), i, r, opt, "post", "work-1:2"), /testKey 不符/); // 別的版本
+  assert.throws(() => M.parsePaste(pj(), i, r, opt, "post", "work-2:1"), /testKey 不符/); // 別的作品
+  assert.throws(() => M.parsePaste(sj({ model: "V1.1" }), i, r, opt, "script", salt), /評分模型不符/);
+  assert.throws(() => M.parsePaste(sj({ scale: "1-10" }), i, r, opt, "script", salt), /量尺不符/);
+  assert.throws(() => M.parsePaste(pj(), input({ mode: "video", variants: [{ text: SCRIPT }] }), r, opt, "post", salt), /沒有社群貼文/);
+  // 版本裡同時有規則、劇本的 ChatGPT、貼文的 ChatGPT：劇本與貼文各取各的，不互蓋、不平均
+  const v = { no: 1, at: "", input: i, fingerprint: "", results: [r, s, q] };
+  assert.deepEqual([M.mainResult(v).id === s.id, M.postOf(v).r.part, M.postOf(v).x.scores["C1.1"], M.toRow({ id: "p", name: "n", createdAt: "", updatedAt: "", archived: false, versions: [v], track: null }).post], [true, "post", 60, 60]);
+  assert.equal(M.postOf({ ...v, results: [r, s] }).x.scores["C1.1"], r.variants[0].post.scores["C1.1"]);
+  assert.equal(M.postOf({ ...v, results: [await duo(SCRIPT, "")] }), null);
+});
+await t("單欄重測與改稿：只改貼文時劇本結果不變；缺貼文可依劇本起草；舊紀錄照樣能讀", async () => {
+  const mk = async (post, no, from) => { const inp = input({ mode: "video", series: "鳥有歪理", auto: false, segments: ["養鳥族群", "短影音娛樂觀眾"], variants: [{ text: SCRIPT, post }] }), r = await M.runRule(inp, opt); if (from) r.limits.push(M.sourceLine(...from)); return { no, at: "", input: inp, fingerprint: "", results: [r] }; };
+  const v1 = await mk(POST_A, 1), v2 = await mk(POST_B, 2, [1, "手動修改", "", "社群貼文"]);
+  const d = M.diffVersions(v1, v2);
+  assert.ok(d.scores.every((s) => s.before === s.after) && d.texts.before === d.texts.after && !d.differs.length); // 劇本沒動，分數逐一相同
+  assert.deepEqual([d.post.before, d.post.after, d.post.scores.map((s) => s.model), M.sourceOf(v2).field], [POST_A, POST_B, ["C1.1", "C1.0"], "社群貼文"]);
+  assert.ok(d.post.scores[0].after > d.post.scores[0].before);
+  assert.equal(M.diffVersions(await mk("", 1), v2).post.scores[0].before, null); // 原版沒有貼文：留空，不是 0
+  assert.equal(M.diffVersions(await mk("", 1), await mk("", 2)).post, null);
+  // 貼文的規則改稿只看貼文；依劇本起草只是起點（取劇本第一句，不含說話者與口號）
+  const pi = M.postInputOf(v1.input);
+  assert.deepEqual([pi.mode, pi.variants[0].text, pi.variants[0].post], ["copy", POST_A, undefined]);
+  const src = input({ mode: "video", variants: [{ text: SCRIPT, post: "最近完成了一件新作品。\n你家毛孩也會這樣歪頭嗎？\n留言告訴我牠的名字。" }] }), spi = M.postInputOf(src);
+  assert.equal(M.ruleRewrite(spi, spi.variants[0], null).text, "你家毛孩也會這樣歪頭嗎？\n最近完成了一件新作品。\n留言告訴我牠的名字。");
+  assert.equal(M.postDraft({ text: `鳥有歪理 B05\n${SCRIPT}\n記得按讚追蹤` }), "四隻鳥今天好安靜……完了！\n你家也有這種時候嗎？");
+  assert.equal(M.postDraft({ text: "" }), null);
+  // 舊紀錄（V1.1、沒有抽樣設定、沒有貼文）：讀得出來、不補值；和新版只並列各模型分數，不判高下
+  const legacy = JSON.parse(JSON.stringify(v1)); const lr = legacy.results[0];
+  delete lr.sample; lr.model = "V1.1"; delete lr.variants[0].post; delete lr.variants[0].scores["V1.2"]; delete legacy.input.sampling; delete legacy.input.match; delete legacy.input.variants[0].post;
+  assert.deepEqual([M.postOf(legacy), M.toRow({ id: "p", name: "n", createdAt: "", updatedAt: "", archived: false, versions: [legacy], track: null }).post, M.shortReason(lr)], [null, undefined, M.shortReason(v1.results[0])]);
+  const cross = M.diffVersions(legacy, v2);
+  assert.ok(cross.differs.some((l) => l.startsWith("規則版本：V1.1／V1.2")) && cross.differs.some((l) => l.includes("設定未知")) && !cross.better.length && !cross.worse.length);
+  assert.deepEqual(cross.scores.map((s) => [s.model, s.before === null, s.after === null]), [["V1.2", true, false], ["V1.1", false, false], ["V1.0", false, false]]);
+  // 歷史盲測紀錄仍用舊名稱
+  assert.deepEqual(M.pilotProject("B01", "x", 79.3, "", "s").versions[0].results[0].variants[0].dims.filter((d) => ["share", "follow"].includes(d.key)).map((d) => d.label), ["分享意願", "追蹤意願"]);
 });
 console.log(`check-market ${n} 項 ${process.exitCode ? "有失敗" : "PASS"}`);

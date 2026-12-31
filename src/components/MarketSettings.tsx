@@ -3,7 +3,7 @@
 // 進階設定：人物資料庫、Excel 匯入、決策門檻、成本上限、模型與操作紀錄
 import { useEffect, useRef, useState } from "react";
 import { box, btn, call, download, field, primary, sendFile, tw, type Home } from "@/components/MarketRoom";
-import { DIMS, MODELS } from "@/lib/market";
+import { dimsOf, MODELS } from "@/lib/market";
 import { FIELDS, SEGMENTS, type Persona } from "@/lib/personas";
 
 interface Preview { sheets: string[]; personas: number; personaSheet: string; errors: string[]; errorCount: number; missing: string[]; ignored: string[]; quota: string[]; pilots: { ep: string; title: string; score: number }[]; diffs: string[] }
@@ -76,7 +76,7 @@ export default function MarketSettings({ home, reload }: { home: Home; reload: (
 
       <details className={box}>
         <summary className={fold}>評分模型</summary>
-        <div className={inner}>{MODELS.map((m) => <p key={m.id}><b>{m.name}</b>（{m.since} 起）：{DIMS[m.domain].map((d, i) => `${d.label} ${m.weights[i]}%`).join("、")}</p>)}<p className="text-brand-muted">權重固定，不會自動調整。要改就新增模型版本，舊分數不變。</p></div>
+        <div className={inner}>{MODELS.map((m) => <p key={m.id}><b>{m.name}</b>（{m.since} 起）：{dimsOf(m).map((d, i) => `${d.label} ${m.weights[i]}%`).join("、")}</p>)}<p className="text-brand-muted">權重固定，不會自動調整。要改就新增模型版本，舊分數不變。</p></div>
       </details>
       <details className={box}>
         <summary className={fold}>操作紀錄</summary>

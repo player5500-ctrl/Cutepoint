@@ -1,5 +1,5 @@
 // 匯出 PDF：開啟乾淨的列印頁，由瀏覽器「另存為 PDF」。中文字型由系統提供，不用另裝套件。
-import { domainOf, FILM_DIMS, filmOf, LEVELS, METHOD_LABEL, MODE_LABEL, SAMPLING, shortReason, SOURCE_LABEL, type IndexRow, type Project, type Result, type Version } from "@/lib/market";
+import { DISCLAIMER, domainOf, FILM_DIMS, filmOf, LEVELS, METHOD_LABEL, MODE_LABEL, modelsOf, postOf, SAMPLING, SAMPLING_LABEL, shortReason, SOURCE_LABEL, type IndexRow, type Project, type Result, type Version } from "@/lib/market";
 
 const e = (s: unknown) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 const day = (iso: string) => new Date(iso).toLocaleString("zh-TW", { timeZone: "Asia/Taipei", hour12: false });
@@ -21,11 +21,13 @@ const NOTE = '<p class="n">本報告為模擬結果，不是真人問卷，也�
 export function printReport(p: Project, v: Version, r: Result): string {
   const x = r.variants[r.pick], models = Object.keys(x.scores);
   const isVideo = domainOf(v.input) === "video", film = isVideo ? filmOf(v, x.label) : null, roast = v.input.mode === "roast";
+  const po = v.input.mode === "video" ? postOf(v, r.pick) : null, pm = modelsOf("copy")[0].id;
   return print(p.name, `<h1>${e(p.name)}　V${v.no}</h1><p>${e(MODE_LABEL[v.input.mode])}｜${e(METHOD_LABEL[r.method])}｜${r.n ? `實際 ${r.n.toLocaleString("en-US")} 位虛擬消費者（目標 ${r.want.toLocaleString("en-US")}；${e(r.segments.join("、"))}）｜` : ""}${e(day(r.at))}</p>${r.method === "rule" ? `<p>分析方式：${e(SAMPLING)}</p>` : ""}${shortReason(r, roast) ? `<p>人數說明：${e(shortReason(r, roast))}</p>` : ""}${NOTE}
 ${isVideo ? `<h2>劇本預測｜${e(SOURCE_LABEL[r.method])}</h2><p>評估對象：劇本文字　測試版本 V${v.no}　人數為虛擬消費者，非真人問卷</p>` : ""}<p><span class="s">${e(r.score ?? "—")}</span> / 100　${LEVELS[r.level].dot} <b>${e(LEVELS[r.level].text)}</b>（模型 ${e(r.model)}）</p>
-<h2>重點</h2>${table(["最大優勢", "最大問題", "最優先改善"], [[x.best || "—", x.worst || "—", x.topFix || "—"]])}
+<p>抽樣：${r.sample ? `${e(SAMPLING_LABEL[r.sample.mode])}；原庫 ${r.sample.base} 位${r.sample.mode === "precise" ? `＋擴充 ${r.sample.extra} 位（合成，種子 ${r.sample.seed}、生成器 ${e(r.sample.gen)}）` : ""}；抽樣識別碼 ${e(r.sample.id)}` : "未知（舊紀錄沒有記）"}</p><p class="n">${e(DISCLAIMER)}</p>
+<h2>重點${isVideo ? "（劇本）" : ""}</h2>${table(["最大優勢", "最大問題", "最優先改善"], [[x.best || "—", x.worst || "—", x.topFix || "—"]])}
 ${r.compare ? `<h2>版本比較</h2><p>${e(r.compare.winner ? `${r.level === "go" || r.level === "tune" ? "建議版本" : "相對較好（整體仍偏低）"}：${r.compare.winner}。` : "")}${e(r.compare.note)}</p>` : ""}
-${isVideo ? `<h2>成片評估</h2>${film ? `<p>ChatGPT 回報已檢視，請核對版本</p>${table(["項目", "分數"], FILM_DIMS.map((d) => [d.label, film[d.key]]))}` : "<p>尚未分析畫面與聲音</p>"}` : ""}<h2>評分</h2>${table(["項目", ...r.variants.map((y) => y.label)], [...models.map((m) => [`總分 ${m}`, ...r.variants.map((y) => y.scores[m])]), ...x.dims.map((d, i) => [d.label, ...r.variants.map((y) => y.dims[i].score)])])}
+${v.input.mode === "video" ? `<h2>社群文案（另外評分，不併入劇本）</h2>${po ? `<p>${e(SOURCE_LABEL[po.r.method])}｜文案模型 ${pm}｜分數 ${e(po.x.scores[pm] ?? "未評估")}</p>${table(["最大問題", "最優先改善"], [[po.x.worst || "—", po.x.topFix || "—"]])}${table(["項目", "分數"], po.x.dims.map((d) => [d.label, d.score]))}` : "<p>尚未提供，可選填</p>"}` : ""}${isVideo ? `<h2>成片評估</h2>${film ? `<p>ChatGPT 回報已檢視，請核對版本</p>${table(["項目", "分數"], FILM_DIMS.map((d) => [d.label, film[d.key]]))}` : "<p>尚未分析畫面與聲音</p>"}` : ""}<h2>評分</h2>${table(["項目", ...r.variants.map((y) => y.label)], [...models.map((m) => [`總分 ${m}`, ...r.variants.map((y) => y.scores[m])]), ...x.dims.map((d, i) => [d.label, ...r.variants.map((y) => y.dims[i].score)])])}
 ${r.variants.some((y) => y.main.accept !== undefined) ? `<h2>模擬購買反應</h2>${table(["版本", "售價", "願意買或詢問", "毛利率"], r.variants.map((y) => [y.label, y.price ? `NT$${y.price}` : "未填", y.main.accept === undefined ? null : `${y.main.accept}%`, y.margin ? `${y.margin.rate}%` : "未填成本"]))}` : ""}
 <h2>拒絕原因（模擬）</h2>${list(x.rejects.map((y) => `${y.reason}（${y.pct}%）`))}<h2>改善建議</h2>${list(x.fixes)}<h2>毒舌審查${x.strict && !roast ? `（獨立計算：${x.strict.n} 位嚴格型受眾 ${e(x.strict.score ?? "未評估")} 分，不併入主分數）` : ""}</h2>${list(x.roast.map((y) => `${y.q} ${y.a} 改法：${y.fix}`))}
 ${r.checks.length ? `<h2>《鳥有歪理》檢查</h2>${list(r.checks.map((c) => `${c.ok === null ? "未評估" : c.ok ? "符合" : "不符合"}｜${c.label}：${c.note}`))}` : ""}<h2>方法與限制</h2>${list(r.limits)}`);

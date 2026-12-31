@@ -1,6 +1,6 @@
 // AI 市調室：評分模型、規則模擬、版本比較、ChatGPT 指令與回貼驗證。純函式，可直接用 node 測試。
 // 規則模擬＝用固定規則檢查文字特徵，再套用虛擬消費者的偏好計算；不是 AI 訪談，也不是市場調查。
-import { GENERAL, hash01, inSegments, isStrict, sample, SEGMENTS, type Persona } from "./personas.ts";
+import { expandPersonas, GENERAL, GENERATOR, hash01, inSegments, isStrict, MATCH_LABEL, PRECISE_SIZE, sample, SEGMENTS, type Match, type Persona } from "./personas.ts";
 import { extractEpisode } from "./socialAnalytics.ts";
 
 export const MODES = [
@@ -32,7 +32,7 @@ export const METHOD_NOTE: Record<Method, string> = {
 export interface Dim { key: string; label: string }
 export const VIDEO_DIMS: Dim[] = [
   { key: "hook1", label: "前1秒吸睛程度" }, { key: "watch3", label: "前3秒觀看意願" }, { key: "joke", label: "笑點一秒理解" }, { key: "humor", label: "幽默及反轉程度" }, { key: "resonance", label: "生活共鳴" },
-  { key: "share", label: "分享意願" }, { key: "rewatch", label: "重複觀看意願" }, { key: "follow", label: "追蹤意願" }, { key: "character", label: "角色記憶度" },
+  { key: "share", label: "內容轉傳潛力" }, { key: "rewatch", label: "重複觀看意願" }, { key: "follow", label: "角色／系列期待感" }, { key: "character", label: "角色記憶度" },
 ];
 export const PRODUCT_DIMS: Dim[] = [
   { key: "first", label: "第一印象" }, { key: "look", label: "外觀吸引力" }, { key: "recog", label: "產品辨識度" }, { key: "trust", label: "品質信任感" }, { key: "gift", label: "送禮價值" },
@@ -45,13 +45,19 @@ export const COPY_DIMS: Dim[] = [
 export const DIMS: Record<Domain, Dim[]> = { video: VIDEO_DIMS, product: PRODUCT_DIMS, copy: COPY_DIMS };
 export const FILM_DIMS: Dim[] = [["opening", "開場畫面"], ["face", "表情誇張程度"], ["pace", "鏡頭節奏"], ["voice", "配音自然度"], ["lip", "嘴型同步"], ["subtitle", "字幕易讀性"], ["music", "背景音樂"], ["sfx", "音效"], ["dropoff", "滑走風險控制"], ["ending", "結尾不拖延"], ["loop", "循環觀看潛力"]].map(([key, label]) => ({ key, label }));
 
-export interface Model { id: string; name: string; domain: Domain; since: string; weights: number[] }
+// legacy＝舊規則，只當對照分數；每個面向排第一個的是目前使用的模型
+export interface Model { id: string; name: string; domain: Domain; since: string; weights: number[]; legacy?: boolean }
 export const MODELS: Model[] = [
-  { id: "V1.1", name: "V1.1 吸睛分享版", domain: "video", since: "2026-12-31", weights: [25, 20, 15, 10, 10, 15, 2, 2, 1] },
-  { id: "V1.0", name: "V1.0 原始版", domain: "video", since: "2026-12-31", weights: [20, 15, 15, 15, 10, 10, 5, 5, 5] },
+  { id: "V1.2", name: "V1.2 內容本身版（劇本不看分享、追蹤口號）", domain: "video", since: "2026-12-31", weights: [25, 20, 15, 10, 10, 15, 2, 2, 1] },
+  { id: "V1.1", name: "V1.1 吸睛分享版（舊規則對照）", domain: "video", since: "2026-12-31", weights: [25, 20, 15, 10, 10, 15, 2, 2, 1], legacy: true },
+  { id: "V1.0", name: "V1.0 原始版（舊規則對照）", domain: "video", since: "2026-12-31", weights: [20, 15, 15, 15, 10, 10, 5, 5, 5], legacy: true },
   { id: "P1.0", name: "P1.0 商品版", domain: "product", since: "2026-12-31", weights: [15, 20, 10, 15, 10, 5, 10, 15] },
-  { id: "C1.0", name: "C1.0 文案版", domain: "copy", since: "2026-12-31", weights: [25, 20, 15, 10, 10, 10, 10] },
+  { id: "C1.1", name: "C1.1 自然互動版", domain: "copy", since: "2026-12-31", weights: [25, 20, 15, 10, 10, 10, 10] },
+  { id: "C1.0", name: "C1.0 文案版（舊規則對照）", domain: "copy", since: "2026-12-31", weights: [25, 20, 15, 10, 10, 10, 10], legacy: true },
 ];
+/** V1.2 起，這兩項只看內容本身；舊模型沿用舊名稱 */
+export const LEGACY_LABEL: Record<string, string> = { share: "分享意願", follow: "追蹤意願" };
+export const dimsOf = (m: Model): Dim[] => (m.domain === "video" && m.legacy ? VIDEO_DIMS.map((d) => ({ ...d, label: LEGACY_LABEL[d.key] ?? d.label })) : DIMS[m.domain]);
 export const modelsOf = (d: Domain) => MODELS.filter((m) => m.domain === d);
 export type Scores = Record<string, number | null>;
 const r1 = (n: number) => Math.round(n * 10) / 10;
@@ -78,20 +84,28 @@ export const decide = (score: number | null, coverage: number, t = DEFAULT_THRES
 
 // ---------- 輸入 ----------
 export interface FileRef { path: string; name: string; kind: "image" | "video" | "doc"; size: number; seconds?: number | null; note?: string }
-export interface Variant { label: string; text: string; price: number | null; files: FileRef[] }
+/** post＝社群貼文（選填，只有短影音市調使用）；和劇本分開評分，兩邊互不讀取 */
+export interface Variant { label: string; text: string; price: number | null; files: FileRef[]; post?: string }
 export interface Input {
   mode: Mode; name: string; series: string; episode: string; abKind: string; roastKind: Domain;
   productName: string; size: string; material: string; leadTime: string; cost: number | null; seconds: number | null;
   variants: Variant[];
   plan: "quick" | "full"; segments: string[]; auto: boolean; split: boolean;
+  /** general＝從原庫篩選；precise＝擴充人物庫抽滿 1,000 位符合者。舊紀錄沒有這兩欄 */
+  sampling?: "general" | "precise"; match?: Match;
 }
+export const SAMPLING_LABEL = { general: "一般市調（從原有人物庫篩選）", precise: "精準市調（擴充人物庫，抽滿 1,000 位符合者）" } as const;
+export const DISCLAIMER = "虛擬人物模擬，非真人問卷。精準指符合指定條件，不代表預測更準。";
+/** 只取出貼文、當成一則獨立文案來評（看不到劇本） */
+export const postInputOf = (i: Input, k = 0): Input => ({ ...i, mode: "copy", split: false, variants: [{ label: i.variants[k].label, text: i.variants[k].post ?? "", price: null, files: [] }] });
 export const PLAN_SIZE = { quick: 100, full: 1000 } as const; // 預設 full；quick 只在使用者自己選的時候用
 export const ROAST_SIZE = 100; // 每次另外跑的毒舌審查人數（嚴格型受眾），分數不併入主分數
 export const SAMPLING = "本地規則運算＋固定分層抽樣";
 /** 實際人數少於目標時的原因；人數足夠回空字串。只用已存的欄位，舊紀錄也適用 */
 const num = (n: number) => n.toLocaleString("en-US");
-export const shortReason = (r: Pick<Result, "want" | "eligible" | "n" | "segments">, roast = false) =>
-  !r.want || r.n >= r.want ? "" : `${r.segments.length === 1 && r.segments[0] === GENERAL ? "人物資料庫" : `受眾「${r.segments.join("、")}」篩選後`}${roast ? "的嚴格型受眾" : ""}只有 ${num(r.eligible)} 人，少於目標 ${num(r.want)} 人；沒有為了成本或速度減少人數`;
+export const shortReason = (r: Pick<Result, "want" | "eligible" | "n" | "segments"> & { sample?: SampleInfo }, roast = false) =>
+  !r.want || r.n >= r.want ? "" : r.sample?.mode === "precise" ? `精準市調只湊到 ${num(r.n)} 位，缺 ${num(r.want - r.n)} 位（${r.sample.reason || "原因未記錄"}）；沒有放寬條件，也沒有重複使用人物`
+    : `${r.segments.length === 1 && r.segments[0] === GENERAL ? "人物資料庫" : `受眾「${r.segments.join("、")}」篩選後`}${roast ? "的嚴格型受眾" : ""}只有 ${num(r.eligible)} 人，少於目標 ${num(r.want)} 人；沒有為了成本或速度減少人數`;
 export const emptyVariant = (label = "版本 A"): Variant => ({ label, text: "", price: null, files: [] });
 export const domainOf = (i: Pick<Input, "mode" | "abKind" | "roastKind">): Domain =>
   i.mode === "video" ? "video" : i.mode === "copy" ? "copy" : i.mode === "roast" ? i.roastKind : i.mode === "ab" ? AB_KINDS.find((k) => k[0] === i.abKind)?.[1] ?? "copy" : "product";
@@ -111,14 +125,14 @@ export function cleanInput(raw: unknown, isFile: (p: unknown) => boolean): Input
     if (!Number.isFinite(n) || n < 0 || n > max) throw new Error(`${label}不正確`);
     return n;
   };
-  const mode = MODES.find((m) => m[0] === o.mode)?.[0];
+  let mode = MODES.find((m) => m[0] === o.mode)?.[0];
   if (!mode) throw new Error("請先選擇市調類型");
   const abKind = AB_KINDS.find((k) => k[0] === o.abKind)?.[0] ?? AB_KINDS[0][0];
   const roastKind = (["video", "product", "copy"] as const).find((d) => d === o.roastKind) ?? "video";
   const list = Array.isArray(o.variants) ? o.variants.slice(0, 7) : [];
   const variants = list.map((v: Record<string, unknown>, i: number): Variant => ({
     label: str(v?.label, 30) || `版本 ${"ABCDEFG"[i]}`,
-    text: str(v?.text, 8000),
+    text: str(v?.text, 8000), ...(mode === "video" && str(v?.post, 3000) ? { post: str(v?.post, 3000) } : {}),
     price: num(v?.price, 10_000_000, "售價"),
     files: (Array.isArray(v?.files) ? v.files : []).filter((f: FileRef) => isFile(f?.path)).slice(0, 6).map((f: FileRef) => ({
       path: f.path, name: str(f.name, 120), kind: (["image", "video", "doc"] as const).find((k) => k === f.kind) ?? "doc", size: Number(f.size) || 0, seconds: Number(f.seconds) > 0 ? r1(Number(f.seconds)) : null, note: str(f.note, 200),
@@ -127,21 +141,27 @@ export function cleanInput(raw: unknown, isFile: (p: unknown) => boolean): Input
   if (mode === "ab" && (variants.length < 2 || variants.length > 4)) throw new Error("AB 比較需要 2～4 個版本");
   if (mode === "price" && (variants.length < 1 || variants.length > 6)) throw new Error("價格市調需要 1～6 個售價");
   if (mode !== "ab" && mode !== "price" && variants.length !== 1) throw new Error("內容格式不正確");
+  // 短影音只填了社群貼文：直接走原本的社群文案流程
+  if (mode === "video" && !variants[0].text && !variants[0].files.length && variants[0].post) { mode = "copy"; variants[0] = { ...variants[0], text: variants[0].post, post: undefined }; delete variants[0].post; }
   if (mode === "price" || (mode === "ab" && abKind === "商品價格")) {
     if (variants.some((v) => !v.price)) throw new Error("請輸入每一組售價");
     if (new Set(variants.map((v) => v.price)).size !== variants.length) throw new Error("售價重複了，請輸入不同的價格");
   } else if (variants.some((v) => !v.text && !v.files.length) && !(mode === "product" && str(o.productName, 80))) throw new Error(mode === "ab" ? "每個版本都要有文字或檔案" : "請貼上內容或上傳檔案");
   if ((mode === "price" || mode === "product") && !str(o.productName, 80)) throw new Error("請輸入商品名稱");
   const segments = (Array.isArray(o.segments) ? o.segments : []).filter((s): s is string => SEGMENTS.some((x) => x[0] === s));
+  const sampling = o.sampling === "precise" && mode !== "roast" ? "precise" : "general";
+  if (sampling === "precise" && !segments.some((s) => s !== GENERAL)) throw new Error("精準市調需要先指定目標受眾");
   return {
+    sampling, match: o.match === "all" ? "all" : "any",
     mode, abKind, roastKind, variants, name: str(o.name, 80) || MODE_LABEL[mode], series: SERIES.find((s) => s === o.series) ?? "", episode: str(o.episode, 10).toUpperCase(),
     productName: str(o.productName, 80), size: str(o.size, 40), material: str(o.material, 60), leadTime: str(o.leadTime, 40), cost: num(o.cost, 10_000_000, "成本"), seconds: num(o.seconds, 36000, "片長"),
-    plan: o.plan === "quick" ? "quick" : "full", segments: segments.length ? segments : [GENERAL], auto: o.auto !== false, split: mode === "ab" && o.split === true,
+    plan: o.plan === "quick" && sampling !== "precise" ? "quick" : "full", segments: segments.length ? segments : [GENERAL], auto: o.auto !== false, split: mode === "ab" && o.split === true,
   };
 }
 
 // ---------- 規則：每條規則檢查一個可解釋的特徵 ----------
-interface Ctx { domain: Domain; text: string; lines: string[]; first: string; last: string; chars: number; avg: number; secs: number | null; secsReal: boolean; input: Input; v: Variant; hits: (re: RegExp) => number }
+interface Core { text: string; lines: string[]; last: string; chars: number; avg: number }
+interface Ctx { domain: Domain; text: string; lines: string[]; first: string; last: string; chars: number; avg: number; secs: number | null; secsReal: boolean; input: Input; v: Variant; hits: (re: RegExp) => number; core: Core }
 interface Rule { dim: string; pts: number; ok: (c: Ctx) => boolean; good: string; bad?: string | ((c: Ctx) => string); fix?: string | ((c: Ctx) => string) }
 const HOOK = /[？?！!]|為什麼|怎麼|竟然|居然|千萬|別再|不要|救命|等等|什麼|誰|小心|完蛋|糟|秘密|其實/;
 const TWIST = /結果|沒想到|原來|才發現|但是|可是|其實|不過|只是|反而|偏偏|直到|才怪|不是.{1,20}是|越.{1,8}越|退一步|並不是/;
@@ -155,6 +175,10 @@ const GREET = /^(大家好|哈囉|嗨|hello|今天要?(來|跟|為)|歡迎|各�
 export const WORDING = "建議文字版本：2026-12-31b（分數規則未變）";
 const birdShort = (c: Ctx) => c.input.series === "鳥有歪理" && c.secs !== null && c.secs <= 10;
 const byBird = (bird: string, other: string) => (c: Ctx) => (birdShort(c) ? bird : other);
+
+/** 呼籲觀眾的口號（按讚、追蹤、分享、下集、Hashtag、購買）。V1.2 評內容時先拿掉這些句子：沒寫不扣分，寫了也不加分 */
+const CTA = /按讚|點讚|追蹤|訂閱|小鈴鐺|分享給|分享出去|記得分享|快分享|幫分享|幫忙分享|轉發|標記|留言告訴|留言區|下集|下一集|待續|#[^\s#]+|點.{0,4}連結|私訊.{0,6}(下單|訂購|購買)|立即(購買|下單)/i;
+const CUT = /(?<=[。！？!?]+)(?![。！？!?])/; // 連續的句尾標點算同一句
 
 const RULES: Record<Domain, Rule[]> = {
   video: [
@@ -217,6 +241,30 @@ const RULES: Record<Domain, Rule[]> = {
     { dim: "natural", pts: 10, ok: (c) => (c.text.match(/\p{Extended_Pictographic}/gu)?.length ?? 0) <= 6, good: "表情符號不過量", bad: "表情符號太多", fix: "表情符號留 3 個以內" },
   ],
 };
+/** 目前使用的規則：劇本 V1.2 的轉傳潛力、期待感只看內容本身；文案 C1.1 的互動引導要有提問或對象，不能只靠口號 */
+const swap = (rules: Rule[], dims: string[], add: Rule[]) => { const at = rules.findIndex((r) => dims.includes(r.dim)); const rest = rules.filter((r) => !dims.includes(r.dim)); rest.splice(at, 0, ...add); return rest; };
+const RULES_NOW: Record<Domain, Rule[]> = {
+  product: RULES.product,
+  video: swap(swap(RULES.video, ["share"], [
+    { dim: "share", pts: 14, ok: (c) => TWIST.test(c.core.text), good: "文字估計：有反轉，值得轉述" },
+    { dim: "share", pts: 10, ok: (c) => !!c.core.text.match(LIFE), good: "有共鳴的生活情境" },
+    { dim: "share", pts: 8, ok: (c) => c.core.chars > 0 && c.core.chars <= 60 && c.core.avg <= 14, good: "夠短，一兩句就能轉述給別人", bad: (c) => `文字估計：整段 ${c.core.chars} 字、平均一句 ${Math.round(c.core.avg)} 字，轉述時容易走樣`, fix: "把情境濃縮成一兩句短句" },
+    { dim: "share", pts: 8, ok: (c) => c.core.lines.length > 1 && c.core.last.length <= 16, good: "收尾是一句能單獨轉述的話", bad: "文字估計：收尾不是一句短而完整的話，不容易單獨轉述", fix: "收尾留一句 16 字內、聽一次就懂的話" },
+  ]), ["follow"], [
+    { dim: "follow", pts: 14, ok: (c) => !!c.input.series || !!c.input.episode, good: "屬於固定系列，有延續的理由", bad: "看不出是系列作品", fix: "在表單選擇系列與集數（不用寫進台詞）" },
+    { dim: "follow", pts: 8, ok: (c) => !!c.core.text.match(NAMES), good: "有固定角色" },
+    { dim: "follow", pts: 7, ok: (c) => /^[^\s：:]{1,8}[：:]/m.test(c.core.text), good: "角色有自己的台詞，認得出是誰", bad: "文字估計：看不出是哪個角色在說話", fix: "讓角色用自己的口吻說話，並標出說話者" },
+    { dim: "follow", pts: 7, ok: (c) => /又|每次|每天|老是|總是|今天|還是|再一次/.test(c.core.text), good: "有可以延續的日常情境", bad: "文字估計：看不出可以延續的情境", fix: "把事件放進會反覆發生的日常（例如「又」「每次」）" },
+  ]),
+  copy: swap(swap(RULES.copy, ["cta"], [
+    { dim: "cta", pts: 14, ok: (c) => /留言|私訊|LINE|連結|點|詢問|標記|分享|告訴|追蹤/i.test(c.text), good: "有告訴讀者下一步", bad: "看完不知道要做什麼", fix: "結尾放一個讀者答得出來的問題" },
+    { dim: "cta", pts: 14, ok: (c) => c.lines.some((l) => /[？?]/.test(l) && /你|妳|大家/.test(l)) || /那個.{0,10}人|朋友|家人|同事|另一半/.test(c.text), good: "用提問或具體對象引導，不是只喊口號", bad: "沒有對讀者的提問或具體對象（只喊「快分享」不算）", fix: "把口號改成一個問題，或點出適合轉傳的對象" },
+  ]), ["share"], [
+    { dim: "share", pts: 10, ok: (c) => /朋友|同事|家人|另一半|那個.{0,10}人/.test(c.text), good: "有適合轉傳的對象", bad: "沒有適合轉傳的對象", fix: "點出誰會有共鳴，例如「那個最懂的人」" },
+    { dim: "share", pts: 8, ok: (c) => c.hits(LIFE) > 0 || /陪伴|想念|回憶|感動|開心|可愛|安靜|擔心|好笑/.test(c.text), good: "有轉傳的理由（讓人有共鳴的情境）" },
+    { dim: "share", pts: 12, ok: (c) => TWIST.test(c.text), good: "有反差" },
+  ]),
+};
 const BASE = 46;
 
 export interface DimResult { key: string; label: string; score: number | null; good: string[]; bad: { text: string; fix: string }[] }
@@ -236,16 +284,20 @@ function context(input: Input, v: Variant): Ctx {
   const chars = lines.join("").replace(/[\s\p{P}]/gu, "").length;
   const phrases = lines.flatMap((l) => l.split(/[，,、；;]/)).filter(Boolean);
   const real = v.files.find((f) => f.kind === "video" && f.seconds)?.seconds ?? input.seconds;
-  return { domain, text, lines, first: lines[0] ?? "", last: lines[lines.length - 1] ?? "", chars, avg: phrases.length ? phrases.join("").length / phrases.length : 0, secs: real ?? (chars ? r1(chars / 4.5) : null), secsReal: !!real, input, v, hits: (re) => text.match(re)?.length ?? 0 };
+  // 拿掉口號句之後的「內容本身」
+  const rows = text.split(/\n+/).map((l) => l.split(CUT).filter((x) => !CTA.test(x)).join("")).filter((l) => l.replace(/^[^\s：:]{1,8}[：:]\s*/, "").trim());
+  const cl = rows.flatMap((l) => l.replace(/^[^\s：:]{1,8}[：:]\s*/, "").replace(/^[（(【].*?[）)】]\s*/, "").split(CUT)).map((x) => x.trim()).filter(Boolean), cp = cl.flatMap((l) => l.split(/[，,、；;]/)).filter(Boolean);
+  const core: Core = { text: rows.join("\n"), lines: cl, last: cl[cl.length - 1] ?? "", chars: cl.join("").replace(/[\s\p{P}]/gu, "").length, avg: cp.length ? cp.join("").length / cp.length : 0 };
+  return { core, domain, text, lines, first: lines[0] ?? "", last: lines[lines.length - 1] ?? "", chars, avg: phrases.length ? phrases.join("").length / phrases.length : 0, secs: real ?? (chars ? r1(chars / 4.5) : null), secsReal: !!real, input, v, hits: (re) => text.match(re)?.length ?? 0 };
 }
 
 /** 規則基礎分；沒有可判斷的內容 → 全部未評估 */
-export function ruleDims(input: Input, v: Variant): DimResult[] {
-  const c = context(input, v);
+export function ruleDims(input: Input, v: Variant, legacy = false): DimResult[] {
+  const c = context(input, v), RULES_USE = legacy ? RULES : RULES_NOW;
   // 商品：名稱本身也算內容；影片與文案：至少要有 6 個字
   const enough = c.domain === "product" ? !!input.productName || c.chars >= 6 : c.chars >= 6;
   return DIMS[c.domain].map((d) => {
-    const rules = RULES[c.domain].filter((r) => r.dim === d.key);
+    const rules = RULES_USE[c.domain].filter((r) => r.dim === d.key);
     if (!enough || !rules.length) return { ...d, score: null, good: [], bad: [] };
     let score = BASE;
     const good: string[] = [], bad: { text: string; fix: string }[] = [];
@@ -260,17 +312,19 @@ export function ruleDims(input: Input, v: Variant): DimResult[] {
 // ---------- 虛擬消費者反應 ----------
 const clamp = (n: number) => Math.min(100, Math.max(0, n));
 /** 偏好加減分：只看人物設定與內容主題，不看是哪個版本，確保公平 */
-function taste(p: Persona, key: string, c: Ctx): number {
+/** t＝要看的文字。劇本新模型傳「拿掉口號後的內容」，口號裡的字（朋友、鳥…）就不會透過人物偏好變相加分 */
+function taste(p: Persona, key: string, c: Ctx, t = c.text, last = c.last): number {
+  const hit = (re: RegExp) => t.match(re)?.length ?? 0;
   let n = (hash01(p.id) - 0.5) * 12; // 個人給分鬆緊：同一人對所有版本都一樣
-  const bird = /鳥|鸚鵡|JOJO|LALA|PIPI|COCO/i.test(c.text + c.input.series + c.input.productName);
-  const pet = bird || /寵物|毛孩|貓|狗/.test(c.text + c.input.productName);
+  const bird = /鳥|鸚鵡|JOJO|LALA|PIPI|COCO/i.test(t + c.input.series + c.input.productName);
+  const pet = bird || /寵物|毛孩|貓|狗/.test(t + c.input.productName);
   const birdOwner = /鳥|鸚鵡/.test(p.pet);
   if (bird && birdOwner && ["resonance", "share", "follow", "memory", "emotion", "character"].includes(key)) n += 10;
   if (pet && p.pet !== "無" && ["resonance", "memory", "emotion", "first"].includes(key)) n += 5;
-  if (c.hits(JARGON) && !birdOwner && ["joke", "clear"].includes(key)) n -= 10;
+  if (hit(JARGON) && !birdOwner && ["joke", "clear"].includes(key)) n -= 10;
   if (["humor", "joke", "share"].includes(key) && c.domain === "video") {
     if (p.humor === "不愛搞笑") n -= 10;
-    else if ((p.humor === "生活共鳴" && c.hits(LIFE)) || (p.humor === "諷刺毒舌" && TWIST.test(c.text)) || (p.humor === "溫馨可愛" && pet) || (p.humor === "諧音冷笑話" && TWIST.test(c.last))) n += 6;
+    else if ((p.humor === "生活共鳴" && hit(LIFE)) || (p.humor === "諷刺毒舌" && TWIST.test(t)) || (p.humor === "溫馨可愛" && pet) || (p.humor === "諧音冷笑話" && TWIST.test(last))) n += 6;
   }
   if (p.shorts === "幾乎不看" && ["hook1", "watch3", "rewatch", "follow"].includes(key)) n -= 6;
   switch (p.type) {
@@ -301,9 +355,10 @@ export const DECISIONS = ["立即購買", "願意詢問", "需要考慮", "喜�
 export interface Crowd { n: number; score: number | null; dims: Scores; decisions?: Record<string, number>; accept?: number }
 interface Reaction { dims: Scores; score: number | null; decision?: string; reason: string }
 
-function react(p: Persona, base: DimResult[], c: Ctx, m: Model): Reaction {
+function react(p: Persona, base: DimResult[], c: Ctx, m: Model, legacy = false): Reaction {
+  const t = !legacy && c.domain === "video" ? c.core.text : c.text;
   const dims: Scores = {};
-  for (const d of base) dims[d.key] = d.score === null ? null : clamp(d.score + taste(p, d.key, c));
+  for (const d of base) dims[d.key] = d.score === null ? null : clamp(d.score + taste(p, d.key, c, t, t === c.text ? c.last : c.core.last));
   let decision: string | undefined;
   let over = false;
   if (c.domain === "product") {
@@ -345,12 +400,18 @@ export interface VariantResult {
   segments: { name: string; n: number; score: number | null }[]; rejects: { reason: string; pct: number }[]; comments: { who: string; text: string }[];
   roast: RoastItem[]; best: string; worst: string; topFix: string; fixes: string[]; price: number | null; margin: { amount: number; rate: number } | null;
   film?: Scores; secs?: { value: number; real: boolean } | null;
+  /** 社群貼文的規則結果（文案模型，只讀貼文）。沒有貼文就沒有這一欄 */
+  post?: VariantResult;
 }
+/** 這次主樣本怎麼來的。舊紀錄沒有這一欄＝設定未知 */
+export interface SampleInfo { mode: "general" | "precise"; match: Match; base: number; extra: number; seed: number | null; gen: string; id: string; overlap: number; total: number; reason: string }
+export class EmptySample extends Error {}
 export interface Check { label: string; ok: boolean | null; note: string }
 export interface Compare { winner: string | null; limited: boolean; note: string; diffs: { label: string; values: (number | null)[] }[]; why: string[]; lose: string[]; keep: string[] }
 export interface Result {
   id: string; at: string; method: Method; model: string; thresholds: [number, number, number]; persona: string; // 人物資料版本
   segments: string[]; want: number; eligible: number; n: number; short: boolean; groups?: Record<string, string[]>;
+  sample?: SampleInfo; part?: "post"; // part＝這份結果只評社群貼文（ChatGPT 貼回）
   variants: VariantResult[]; pick: number; score: number | null; level: Level; compare: Compare | null; checks: Check[]; limits: string[];
 }
 
@@ -403,6 +464,8 @@ export function analyzeVariant(input: Input, v: Variant, people: { main: Persona
   const main = crowd(mainR, keys, m);
   const strict = people.strict.length ? crowd(run(people.strict), keys, m) : null;
   const dims = base.map((d) => ({ ...d, score: main.dims[d.key] }));
+  const old = models.some((x) => x.legacy) ? ruleDims(input, v, true) : null;
+  const oldDims = old ? crowd(people.main.map((p) => react(p, old, c, m, true)), keys, m).dims : main.dims;
   const price = dims.find((d) => d.key === "price");
   if (price && price.score !== null && price.score < 60) price.bad.push({ text: `NT$${v.price?.toLocaleString()} 超過多數模擬受眾的預算`, fix: "先把價值寫清楚，或提供較小尺寸的入門價" });
   if (price && price.score !== null && price.score >= 60) price.good.push("價格在多數模擬受眾的預算內");
@@ -420,7 +483,7 @@ export function analyzeVariant(input: Input, v: Variant, people: { main: Persona
     return { who: `${p.age} 歲・${p.type}・${p.pet === "無" ? "沒養寵物" : `養${p.pet}`}`, text: (VOICE[p.type]?.[ok ? 0 : 1] ?? "") + (ok && best ? best.good[Math.floor(hash01(p.id + "g") * best.good.length)] : r.reason) + "。" };
   });
   return {
-    label: v.label, scores: Object.fromEntries(models.map((x) => [x.id, weighted(x, main.dims).score])), coverage: weighted(m, main.dims).coverage, dims, main, strict,
+    label: v.label, scores: Object.fromEntries(models.map((x) => [x.id, weighted(x, x.legacy ? oldDims : main.dims).score])), coverage: weighted(m, main.dims).coverage, dims, main, strict,
     general: people.general ? crowd(run(people.general), keys, m) : null,
     segments: !scored.length ? [] : SEGMENTS.slice(1).map(([name, f]) => { const g = sample(people.all.filter(f), people.want); return { name, n: g.length, score: g.length ? crowd(run(g), keys, m).score : null }; }),
     rejects: [...tally].sort((a, b) => b[1] - a[1]).slice(0, 5).map(([reason, n]) => ({ reason, pct: r1((n / people.main.length) * 100) })), comments,
@@ -631,11 +694,19 @@ export function parseRewrite(paste: string, input: Input, k: number, no: number)
 
 // 改稿來源：不新增資料欄位，寫在該次結果的「方法與限制」文字裡
 // ponytail: 之後若要查詢或統計來源關係，改成 Version 上的正式欄位
-export const REWRITE_HOW = ["規則改稿", "規則改稿＋手動修改", "ChatGPT 改稿（手動貼回）", "ChatGPT 改稿（手動貼回）＋手動修改", "手動修改"] as const;
-export const sourceLine = (no: number, how: string, label: string) => `改稿來源：V${no}｜${how}${label ? `｜版本：${label}` : ""}`;
-export function sourceOf(v: Pick<Version, "results">): { no: number; how: string; label: string } | null {
-  for (const l of v.results[0]?.limits ?? []) { const m = /^改稿來源：V(\d+)｜([^｜]+)(?:｜版本：(.*))?$/.exec(l); if (m) return { no: Number(m[1]), how: m[2], label: m[3] ?? "" }; }
+export const REWRITE_HOW = ["規則改稿", "規則改稿＋手動修改", "ChatGPT 改稿（手動貼回）", "ChatGPT 改稿（手動貼回）＋手動修改", "手動修改", "規則草稿（依劇本）", "規則草稿（依劇本）＋手動修改"] as const;
+export const REWRITE_FIELD = ["劇本", "社群貼文"] as const;
+export const sourceLine = (no: number, how: string, label: string, field = "") => `改稿來源：V${no}｜${how}${field ? `｜欄位：${field}` : ""}${label ? `｜版本：${label}` : ""}`;
+export function sourceOf(v: Pick<Version, "results">): { no: number; how: string; label: string; field: string } | null {
+  for (const l of v.results[0]?.limits ?? []) { const m = /^改稿來源：V(\d+)｜([^｜]+?)(?:｜欄位：([^｜]+))?(?:｜版本：(.*))?$/.exec(l); if (m) return { no: Number(m[1]), how: m[2], field: m[3] ?? "", label: m[4] ?? "" }; }
   return null;
+}
+/** 依劇本產生貼文草稿：取劇本第一句（不含說話者與口號）加一句固定提問。只是起點，貼文評分不會讀劇本 */
+/** 劇本欄裡是否混有貼文內容（Hashtag、呼籲、「貼文：」）。只用來提醒使用者確認分欄，系統不會自動拆或合併 */
+export const mixedText = (t: string) => /(^|\n)\s*(貼文|文案|社群|caption)[：:]/i.test(t) || CTA.test(t);
+export function postDraft(v: Variant): string | null {
+  const first = sentencesOf(v.text, "video").find((x) => !CTA.test(x));
+  return first ? `${first}\n你家也有這種時候嗎？` : null;
 }
 
 export const SOURCE_LABEL: Record<Method, string> = { rule: "規則模擬", ai_group: "ChatGPT", history: "歷史紀錄" };
@@ -675,9 +746,13 @@ export const STAGES = ["資料讀取", "受眾分析", "消費反應模擬", "�
 export async function runRule(input: Input, o: RunOptions): Promise<Result> {
   const domain = domainOf(input);
   const roast = input.mode === "roast";
-  const pool = inSegments(o.personas, input.segments).filter((p) => !roast || isStrict(p));
-  const want = roast ? ROAST_SIZE : PLAN_SIZE[input.plan];
-  const main = sample(pool, want);
+  const match = input.match ?? "any", precise = input.sampling === "precise" && !roast;
+  const pool = inSegments(o.personas, input.segments, match).filter((p) => !roast || isStrict(p));
+  const want = roast ? ROAST_SIZE : precise ? PRECISE_SIZE : PLAN_SIZE[input.plan];
+  // 精準：保留原庫符合的人，再生成補滿；一般：只用原庫符合的人，不補人
+  const ex = precise ? expandPersonas(o.personas, input.segments, match, want) : null;
+  const main = ex ? ex.people : sample(pool, want);
+  if (!main.length) throw new EmptySample(ex ? `精準市調湊不出符合條件的人物：${ex.reason}。請調整條件，或改用一般市調。` : "沒有符合條件的虛擬人物，請調整受眾條件。這次沒有計分，也沒有改抽全體。");
   const isGeneral = input.segments.includes(GENERAL);
   // 隨機分組：依人物編號固定雜湊分組（種子固定，重測時同一個人分到同一組），並保存名單
   const groups = input.split ? Object.fromEntries(input.variants.map((v, i) => [v.label, main.filter((p) => Math.floor(hash01(`split:${p.id}`) * input.variants.length) === i).map((p) => p.id)])) : undefined;
@@ -686,7 +761,15 @@ export async function runRule(input: Input, o: RunOptions): Promise<Result> {
   const general = isGeneral || roast ? null : sample(o.personas, want);
   await o.stage?.(STAGES[1]);
   const variants: VariantResult[] = [];
-  for (const v of input.variants) variants.push(analyzeVariant(input, v, { main: groups ? main.filter((p) => groups[v.label].includes(p.id)) : main, general, strict: roast ? main : strictAll, all: o.personas, want }));
+  for (const [k, v] of input.variants.entries()) {
+    const people = { main: groups ? main.filter((p) => groups[v.label].includes(p.id)) : main, general, strict: roast ? main : strictAll, all: o.personas, want };
+    const x = analyzeVariant(input, v, people);
+    // 社群貼文另外用文案模型評，只把貼文交進去；劇本的結果完全不受影響
+    if (input.mode === "video" && v.post) { const pi = postInputOf(input, k); x.post = analyzeVariant(pi, pi.variants[0], people); }
+    variants.push(x);
+  }
+  const ids = new Set(main.map((p) => p.id));
+  const sampleInfo: SampleInfo = { mode: precise ? "precise" : "general", match, base: ex ? ex.base : main.length, extra: ex?.extra ?? 0, seed: ex?.seed ?? null, gen: ex ? GENERATOR : "", id: Math.floor(hash01(main.map((p) => p.id).join(",")) * 1e12).toString(36), overlap: roast ? 0 : strictAll.filter((p) => ids.has(p.id)).length, total: o.personas.length, reason: ex?.reason ?? "" };
   await o.stage?.(STAGES[2]);
   const m = modelsOf(domain)[0];
   const byRevenue = input.mode === "price" || (input.mode === "ab" && input.abKind === "商品價格");
@@ -703,13 +786,17 @@ export async function runRule(input: Input, o: RunOptions): Promise<Result> {
     ...(domain === "product" ? ["購買意願與價格接受度都是模擬結果，不等於實際成交率。"] : []),
     ...(roast ? ["只用嚴格型受眾，分數會偏低，不能和一般市調的分數互相比較。"] : []),
     `實際模擬 ${num(main.length)} 位虛擬消費者（目標 ${num(want)} 位${input.plan === "quick" && !roast ? "，使用者選擇快速市調" : ""}）。這是人物資料的規則運算，不是逐人 AI 訪談。`,
-    ...(main.length < want ? [`${shortReason({ want, eligible: pool.length, n: main.length, segments: input.segments }, roast)}。`] : []),
-    ...(roast ? [] : [`毒舌審查另外用 ${strictAll.length} 位嚴格型受眾計算，分數獨立呈現，不併入主分數。`]),
+    ...(main.length < want ? [`${shortReason({ want, eligible: ex ? ex.base : pool.length, n: main.length, segments: input.segments, sample: sampleInfo }, roast)}。`] : []),
+    ...(roast ? [] : [`毒舌審查另外用原庫的 ${strictAll.length} 位嚴格型受眾計算（其中 ${sampleInfo.overlap} 位也在主樣本裡），分數獨立呈現，不併入主分數。`]),
+    `抽樣方式：${SAMPLING_LABEL[sampleInfo.mode]}；受眾條件：${input.segments.join("、")}${input.segments.length > 1 ? `（${MATCH_LABEL[match]}）` : ""}；主樣本：原庫 ${num(sampleInfo.base)} 位${ex ? `＋擴充 ${num(sampleInfo.extra)} 位（合成，種子 ${ex.seed}、生成器 ${GENERATOR}，沒有寫回原庫）` : ""}；抽樣識別碼 ${sampleInfo.id}。`,
+    ...(groups ? [`隨機分組，各版本實際人數：${Object.entries(groups).map(([g, a]) => `${g} ${a.length} 位`).join("、")}。不是每個版本都有 ${num(main.length)} 位。`] : []),
+    ...(variants.some((v) => v.post) ? ["劇本與社群貼文分開評分：劇本用劇本模型、貼文用文案模型，兩邊互不讀取，也不合併成一個總分。"] : []),
+    DISCLAIMER,
     `${SAMPLING}：依人格、年齡等距抽取，同一份人物資料每次抽到同一批人；沒有呼叫付費 AI。人物資料版本 ${o.personaVersion}。`,
     ...(domain === "video" ? [WORDING] : []),
   ];
   const result: Result = {
-    id: o.id, at: o.now, method: "rule", model: m.id, thresholds: o.thresholds, persona: o.personaVersion, segments: input.segments, want, eligible: pool.length, n: main.length, short: main.length < want, groups,
+    id: o.id, at: o.now, method: "rule", model: m.id, thresholds: o.thresholds, persona: o.personaVersion, segments: input.segments, want, eligible: ex ? ex.base : pool.length, n: main.length, short: main.length < want, groups, sample: sampleInfo,
     variants, pick, score: x.scores[m.id] ?? null, level: decide(x.scores[m.id] ?? null, x.coverage, o.thresholds), compare, checks: input.series === "鳥有歪理" && domain === "video" ? birdLogicChecks(input, input.variants[pick]) : [], limits,
   };
   await o.stage?.(STAGES[3]);
@@ -720,12 +807,16 @@ export async function runRule(input: Input, o: RunOptions): Promise<Result> {
 const dist = (ps: Persona[], f: (p: Persona) => string) => { const m = new Map<string, number>(); ps.forEach((p) => m.set(f(p), (m.get(f(p)) ?? 0) + 1)); return [...m].sort((a, b) => b[1] - a[1]).slice(0, 10).map(([k, n]) => `${k} ${Math.round((n / ps.length) * 100)}%`).join("、"); };
 export const audienceText = (ps: Persona[]) => `人數 ${ps.length}\n人格：${dist(ps, (p) => p.type)}\n年齡：${dist(ps, (p) => `${Math.floor(p.age / 10) * 10}多歲`)}\n寵物：${dist(ps, (p) => p.pet)}\n價格敏感度：${dist(ps, (p) => p.priceSense)}\n幽默偏好：${dist(ps, (p) => p.humor)}\n單次預算中位數：NT$${[...ps].sort((a, b) => a.budget - b.budget)[Math.floor(ps.length / 2)]?.budget ?? 0}`;
 
-export function buildPrompt(input: Input, ps: Persona[]): string {
+export type Part = "script" | "post";
+/** 回覆裡要原樣帶回的內容類型，用來擋「把貼文結果貼進劇本」 */
+export const kindOf = (i: Input, part: Part = "script") => (part === "post" ? "社群貼文" : ({ video: "劇本", product: "商品", copy: "文案" } as const)[domainOf(i)]);
+export function buildPrompt(given: Input, ps: Persona[], part: Part = "script", salt = ""): string {
+  const input = part === "post" ? postInputOf(given) : given;
   const domain = domainOf(input);
   const film = domain === "video" && input.variants.some((v) => v.files.some((f) => f.kind === "video"));
   const attach = input.variants.flatMap((v) => v.files.map((f) => `${v.label}：${f.name}`));
   const shape = {
-    ...(domain === "video" ? { testKey: testKey(input) } : {}),
+    kind: kindOf(given, part), model: modelsOf(domain)[0].id, scale: "0-100", ...(part === "post" || domain === "video" ? { testKey: testKey(given, part, salt) } : {}),
     variants: input.variants.map((v) => ({ label: v.label, dims: Object.fromEntries(DIMS[domain].map((d) => [d.key, null])), ...(film ? { videoAnalyzed: false, film: Object.fromEntries(FILM_DIMS.map((d) => [d.key, null])) } : {}), best: "", worst: "", topFix: "", fixes: [""], rejects: [{ reason: "", pct: 0 }], ...(domain === "product" ? { decisions: Object.fromEntries(DECISIONS.map((d) => [d, 0])) } : {}), comments: [{ who: "", text: "" }], roast: [{ q: "", a: "", fix: "" }] })),
   };
   return `你是嚴格的市場研究員。請依下列受眾，估計整個群體對內容的平均反應。${input.mode === "roast" ? "這次專門挑毛病，不要討好創作者，不要空泛建議。" : "不要討好創作者。"}
@@ -740,8 +831,10 @@ export function buildPrompt(input: Input, ps: Persona[]): string {
 ${domain === "video" ? `6. 上面的「評分項目」只評劇本文字；沒有劇本文字的版本，dims 全部填 null。
 7. film 只有在你實際看完「同一版本」的影片時才填，並把 videoAnalyzed 設為 true；只看到檔名、秒數或文字不算看過。
 8. 有看影片時，在 fixes、worst 或 topFix 寫出可觀察的秒數和依據。聽不到音軌或無法判斷的項目填 null，不要硬填。
-9. testKey 原樣抄回。
-` : ""}${attach.length ? `\n【請先附上這些檔案】\n${attach.join("\n")}\n` : ""}
+9. 只看劇本內容本身：沒有分享、留言、按讚、追蹤、標記、下集、Hashtag 或購買呼籲不扣分，有也不加分。share＝內容本身值不值得轉述，follow＝角色或系列讓不讓人期待。
+` : ""}${part === "post" ? `6. 這次只評這一則社群貼文。你看不到劇本，不要假設或補上劇本內容。
+` : ""}最後：kind、model、scale${part === "post" || domain === "video" ? "、testKey" : ""} 原樣抄回，不要改。
+${attach.length ? `\n【請先附上這些檔案】\n${attach.join("\n")}\n` : ""}
 【評分項目】
 ${DIMS[domain].map((d) => `${d.key}＝${d.label}`).join("、")}${film ? `\n成品影片（有實際看完影片才填，並把 videoAnalyzed 設為 true）：${FILM_DIMS.map((d) => `${d.key}＝${d.label}`).join("、")}` : ""}
 
@@ -762,7 +855,8 @@ ${JSON.stringify(shape)}`;
 }
 
 /** 用來核對貼回的內容是不是同一版劇本與影片 */
-export const testKey = (i: Input) => Math.floor(hash01(JSON.stringify(i.variants.map((v) => [v.label, v.text, v.files.map((f) => f.path)]))) * 1e9).toString(36);
+/** 核對碼：作品與版本（salt）、內容類型、那一欄的內容都對得上才相同 */
+export const testKey = (i: Input, part: Part = "script", salt = "") => Math.floor(hash01(JSON.stringify([part, salt, i.variants.map((v) => (part === "post" ? [v.label, v.post ?? ""] : [v.label, v.text, v.files.map((f) => f.path)]))])) * 1e9).toString(36);
 export const filmComplete = (f?: Scores) => !!f && FILM_DIMS.every((d) => typeof f[d.key] === "number");
 /** 這個版本裡，最新一份完整的成片評估（劇本分與成片分分開看） */
 export function filmOf(v: Pick<Version, "results">, label?: string): Scores | null {
@@ -774,17 +868,25 @@ export function filmOf(v: Pick<Version, "results">, label?: string): Scores | nu
 }
 
 /** 驗證貼回的 JSON；格式不符丟出說明。只取認得的欄位，總分一律由系統用固定權重計算 */
-export function parsePaste(text: string, input: Input, base: Result | null, o: Pick<RunOptions, "personaVersion" | "thresholds" | "now" | "id">): Result {
+export function parsePaste(text: string, given: Input, base: Result | null, o: Pick<RunOptions, "personaVersion" | "thresholds" | "now" | "id">, part: Part = "script", salt = ""): Result {
+  if (part === "post" && !given.variants.some((v) => v.post)) throw new Error("這個版本沒有社群貼文，不能貼回貼文評估");
+  const input = part === "post" ? postInputOf(given) : given;
   if (text.length > 200_000) throw new Error("內容太長");
   const from = text.indexOf("{"), to = text.lastIndexOf("}");
   if (from < 0 || to <= from) throw new Error("找不到 JSON，請貼上 ChatGPT 回覆的完整內容");
-  let json: { variants?: unknown; testKey?: unknown };
+  let json: { variants?: unknown; testKey?: unknown; kind?: unknown; model?: unknown; scale?: unknown };
   const body = text.slice(from, to + 1);
   try { json = JSON.parse(body); } catch { try { json = JSON.parse(body.replace(/[“”]/g, '"')); } catch { json = {}; } }
   if (!json || typeof json !== "object" || !("variants" in json)) { throw new Error("JSON 格式不完整，請重新複製 ChatGPT 的整段回覆"); }
   if (!Array.isArray(json.variants) || json.variants.length !== input.variants.length) throw new Error(`版本數不符：應有 ${input.variants.length} 個版本`);
   const domain = domainOf(input), models = modelsOf(domain), m = models[0];
-  const key = domain === "video" ? testKey(input) : "";
+  const key = part === "post" || domain === "video" ? testKey(given, part, salt) : "", kind = kindOf(given, part);
+  // 內容類型、模型、量尺要對得上；劇本和貼文的結果不能互貼
+  if (typeof json.kind === "string" && json.kind !== kind) throw new Error(`這份是「${json.kind}」的評估結果，不能貼到「${kind}」。原有結果沒有變動`);
+  if (json.kind === undefined && given.variants.some((v) => v.post)) throw new Error("這份結果沒有標明是劇本還是社群貼文（缺 kind），沒有採用。請重新複製指令");
+  if (typeof json.model === "string" && json.model !== m.id) throw new Error(`評分模型不符：這裡是 ${m.id}，貼回的是 ${json.model}。沒有採用`);
+  if (json.scale !== undefined && json.scale !== "0-100") throw new Error("量尺不符：需要 0～100 分。沒有採用");
+  if (part === "post" && json.testKey !== key) throw new Error("這份結果不是這個版本的貼文（testKey 不符），沒有採用。請重新複製指令");
   if (key && json.testKey !== undefined && json.testKey !== key) throw new Error("這份結果不是這個版本的（testKey 不符），已保留原有結果。請重新複製本版本的指令");
   const notes: string[] = [];
   const str = (v: unknown, n = 300) => (typeof v === "string" ? v.trim().slice(0, n) : "");
@@ -794,6 +896,8 @@ export function parsePaste(text: string, input: Input, base: Result | null, o: P
     if (domain === "video" && typeof raw?.label === "string" && raw.label.trim() !== input.variants[i].label) throw new Error(`第 ${i + 1} 個版本名稱不符：應為「${input.variants[i].label}」`);
     const d = raw?.dims as Record<string, unknown>;
     if (!d || typeof d !== "object") throw new Error(`第 ${i + 1} 個版本缺少 dims`);
+    // 出現別種內容才有的評分項目（例如把文案的 cta 貼進劇本）就整份不採用
+    if (Object.keys(d).some((key) => !DIMS[domain].some((x) => x.key === key) && Object.values(DIMS).some((list) => list.some((x) => x.key === key)))) throw new Error(`評分項目對不上「${kind}」（看起來是別種內容的結果），沒有採用`);
     const fixes = (Array.isArray(raw.fixes) ? raw.fixes : []).map((x) => str(x)).filter(Boolean).slice(0, 8);
     const v = input.variants[i];
     const scores = Object.fromEntries(DIMS[domain].map((x) => [x.key, read(d[x.key], x.label)])) as Scores;
@@ -825,7 +929,8 @@ export function parsePaste(text: string, input: Input, base: Result | null, o: P
     }
     if (cover.score === null && !film) throw new Error(`第 ${i + 1} 個版本沒有任何分數${notes.length ? `（${notes.join("；")}）` : ""}`);
     return {
-      label: v.label, scores: Object.fromEntries(models.map((x) => [x.id, weighted(x, scores).score])), coverage: cover.coverage, dims: DIMS[domain].map((x) => ({ ...x, score: scores[x.key], good: [], bad: [] })),
+      // 舊模型的定義不同，不拿新量尺的分數去換算：留空
+      label: v.label, scores: Object.fromEntries(models.map((x) => [x.id, x.legacy ? null : weighted(x, scores).score])), coverage: cover.coverage, dims: DIMS[domain].map((x) => ({ ...x, score: scores[x.key], good: [], bad: [] })),
       main: { n: base?.n ?? 0, dims: scores, score: cover.score, decisions, accept: decisions ? r1(decisions[DECISIONS[0]] + decisions[DECISIONS[1]]) : undefined }, general: null, strict: null, segments: [],
       rejects: arr(raw.rejects, 5).map((x) => ({ reason: str(x?.reason, 80), pct: read(x?.pct, "拒絕原因比例") ?? 0 })).filter((x) => x.reason), comments: arr(raw.comments, 6).map((x) => ({ who: str(x?.who, 40), text: str(x?.text, 200) })).filter((x) => x.text),
       roast: arr(raw.roast, 10).map((x) => ({ q: str(x?.q, 60), a: str(x?.a), fix: str(x?.fix) })).filter((x) => x.q && x.a), best: str(raw.best), worst: str(raw.worst), topFix: str(raw.topFix), fixes, price: v.price,
@@ -839,34 +944,49 @@ export function parsePaste(text: string, input: Input, base: Result | null, o: P
   const x = variants[pick];
   return {
     id: o.id, at: o.now, method: "ai_group", model: m.id, thresholds: o.thresholds, persona: o.personaVersion, segments: input.segments, want: base?.want ?? 0, eligible: base?.eligible ?? 0, n: base?.n ?? 0, short: base?.short ?? false,
+    ...(base?.sample ? { sample: base.sample } : {}), ...(part === "post" ? { part } : {}),
     variants, pick, score: x.scores[m.id] ?? null, level: decide(x.scores[m.id] ?? null, x.coverage, o.thresholds), compare, checks: base?.checks ?? [],
-    limits: [METHOD_NOTE.ai_group, "總分由系統用固定權重計算，沒有採用 AI 自己給的總分。", ...(domain === "video" ? [variants.some((v) => v.film) ? "ChatGPT 回報已檢視影片；系統無法驗證，請核對版本。" : "沒有成品影片分析，屬於劇本預測。", ...notes, WORDING] : []), "不能和規則模擬的分數直接比較。"],
+    limits: [METHOD_NOTE.ai_group, "總分由系統用固定權重計算，沒有採用 AI 自己給的總分。", ...(domain === "video" ? [variants.some((v) => v.film) ? "ChatGPT 回報已檢視影片；系統無法驗證，請核對版本。" : "沒有成品影片分析，屬於劇本預測。", ...notes, WORDING] : []), ...(part === "post" ? ["這份只評社群貼文，沒有讀劇本，也不會併入劇本分數。"] : []), "不能和規則模擬的分數直接比較。"],
   };
 }
 
 // ---------- 專案、版本、比較 ----------
 export interface Version { no: number; at: string; input: Input; results: Result[]; fingerprint: string }
-export interface Prediction { at: string; version: number; resultId: string; method: Method; scores: Record<string, number | null>; dims: Scores }
+/** post＝鎖定當下的社群貼文分數（有貼文才有）。劇本與貼文各自鎖定，不合併 */
+export interface Prediction { at: string; version: number; resultId: string; method: Method; scores: Record<string, number | null>; dims: Scores; post?: Record<string, number | null> }
 export interface Track { at: string; links: Partial<Record<"FB" | "IG" | "YT", string>>; prediction: Prediction }
 export interface Project { id: string; name: string; createdAt: string; updatedAt: string; archived: boolean; seed?: string; versions: Version[]; track: Track | null; note?: string }
 /** 歷史清單用的摘要 */
 export interface IndexRow {
   id: string; name: string; mode: Mode; series: string; episode: string; versions: number; score: number | null; scores: Record<string, number | null>; model: string; level: Level; method: Method;
   createdAt: string; updatedAt: string; thumb: string; archived: boolean; fingerprint: string; seed: boolean; track: Track | null; text: string;
+  post?: number | null; // 社群貼文分數（獨立）；沒有貼文或舊紀錄就沒有
 }
 /** 顯示用結果：同一版本有 AI 結果時優先顯示最新的 AI 結果 */
-export const mainResult = (v: Version) => [...v.results].reverse().find((r) => r.method === "ai_group") ?? v.results[v.results.length - 1];
+export const mainResult = (v: Version) => { const own = v.results.filter((r) => r.part !== "post"); return [...own].reverse().find((r) => r.method === "ai_group") ?? own[own.length - 1]; };
+/** 這個版本最新的社群貼文結果：ChatGPT 貼回的優先，否則用規則的。沒有貼文回 null */
+export function postOf(v: Pick<Version, "results" | "input">, k = 0): { x: VariantResult; r: Result } | null {
+  const label = v.input.variants[k]?.label;
+  for (const r of [...v.results].reverse()) {
+    const x = r.part === "post" ? r.variants.find((y) => y.label === label) : r.method === "rule" ? r.variants.find((y) => y.label === label)?.post : undefined;
+    if (x) return { x, r };
+  }
+  return null;
+}
 export function toRow(p: Project): IndexRow {
   const v = p.versions[p.versions.length - 1], r = mainResult(v);
   return {
     id: p.id, name: p.name, mode: v.input.mode, series: v.input.series, episode: v.input.episode, versions: p.versions.length, score: r.score, scores: r.variants[r.pick].scores, model: r.model, level: r.level, method: r.method,
     createdAt: p.createdAt, updatedAt: p.updatedAt, thumb: v.input.variants.flatMap((x) => x.files).find((f) => f.kind === "image")?.path ?? "", archived: p.archived, fingerprint: v.fingerprint, seed: !!p.seed, track: p.track, text: v.input.variants.map((x) => x.text).join(" ").slice(0, 80),
+    ...(postOf(v) ? { post: postOf(v)!.x.scores[modelsOf("copy")[0].id] ?? null } : {}),
   };
 }
 /** 內容指紋的來源字串：名稱不影響結果，所以不列入 */
-export const fingerprintText = (i: Input, persona: string) => JSON.stringify({ ...i, name: "", auto: true, persona, rules: 3 });
+export const fingerprintText = (i: Input, persona: string) => JSON.stringify({ ...i, name: "", auto: true, persona, rules: 4 });
 
-export interface VersionDiff { before: number | null; after: number | null; better: string[]; worse: string[]; still: string[]; note: string; differs: string[]; scores: { model: string; before: number | null; after: number | null }[]; pending: boolean; texts: { label: string; before: string; after: string } }
+export interface VersionDiff { before: number | null; after: number | null; better: string[]; worse: string[]; still: string[]; note: string; differs: string[]; scores: { model: string; before: number | null; after: number | null }[]; pending: boolean; texts: { label: string; before: string; after: string };
+  /** 社群貼文另外比；任一版有貼文才有 */
+  post: { scores: { model: string; before: number | null; after: number | null }[]; before: string; after: string; method: string } | null }
 /** 兩個版本的比較條件哪裡不同；有任何一項就不判高下 */
 export function diffConditions(x: Result, y: Result): string[] {
   return [
@@ -874,27 +994,31 @@ export function diffConditions(x: Result, y: Result): string[] {
     x.model !== y.model ? `規則版本：${x.model}／${y.model}` : "",
     x.segments.join() !== y.segments.join() || x.n !== y.n ? `受眾：${x.segments.join("、")} ${x.n} 人／${y.segments.join("、")} ${y.n} 人` : "",
     x.persona !== y.persona ? "人物資料版本不同" : "",
+    !x.sample !== !y.sample ? "抽樣設定：其中一版是舊紀錄，設定未知" : x.sample && y.sample && x.sample.mode !== y.sample.mode ? `抽樣方式：${SAMPLING_LABEL[x.sample.mode]}／${SAMPLING_LABEL[y.sample.mode]}` : x.sample && y.sample && x.sample.id !== y.sample.id ? "抽樣名單不同" : "",
   ].filter(Boolean);
 }
 /** a＝原版、b＝新版。label 有給就只比那一個素材版本（AB 改稿用），否則比各自的代表版本 */
 export function diffVersions(a: Version, b: Version, label?: string): VersionDiff | null {
   // 只比相同方法、相同模型的結果
-  const method = (["ai_group", "rule"] as const).find((m) => a.results.some((r) => r.method === m) && b.results.some((r) => r.method === m));
+  const has = (v: Version, m: Method) => v.results.some((r) => r.method === m && r.part !== "post");
+  const method = (["ai_group", "rule"] as const).find((m) => has(a, m) && has(b, m));
   if (!method) return null;
-  const last = (v: Version) => [...v.results].reverse().find((r) => r.method === method)!;
+  const last = (v: Version) => [...v.results].reverse().find((r) => r.method === method && r.part !== "post")!;
   const x = last(a), y = last(b);
-  if (x.model !== y.model) return null;
   const p = label ? x.variants.find((v) => v.label === label) : x.variants[x.pick], q = label ? y.variants.find((v) => v.label === label) : y.variants[y.pick];
   if (!p || !q) return null;
-  const items = q.dims.map((d, i) => ({ d, was: p.dims[i].score, now: d.score })).filter((t) => t.was !== null && t.now !== null);
+  // 模型不同時定義不同，不列逐項增減，只把各模型的分數並排
+  const items = x.model !== y.model ? [] : q.dims.map((d, i) => ({ d, was: p.dims[i].score, now: d.score })).filter((t) => t.was !== null && t.now !== null);
   const line = (t: (typeof items)[number]) => `${t.d.label} ${t.was} → ${t.now}`;
+  const ka = a.input.variants.findIndex((z) => z.label === p.label), kb = b.input.variants.findIndex((z) => z.label === q.label), pa = postOf(a, Math.max(ka, 0)), pb = postOf(b, Math.max(kb, 0));
   const text = (v: Version, l: string) => v.input.variants.find((z) => z.label === l)?.text ?? "";
   return {
     before: label ? p.scores[x.model] ?? null : x.score, after: label ? q.scores[y.model] ?? null : y.score, better: items.filter((t) => t.now! - t.was! >= 1).map(line), worse: items.filter((t) => t.was! - t.now! >= 1).map(line),
     still: q.dims.filter((d) => d.bad.length).map((d) => `${d.label}：${d.bad[0].text}`).slice(0, 5), note: METHOD_LABEL[method], differs: diffConditions(x, y),
     // 每個評分模型分開列；哪一邊沒測就留空，不補數字
     scores: modelsOf(domainOf(b.input)).map((m) => ({ model: m.id, before: p.scores[m.id] ?? null, after: q.scores[m.id] ?? null })),
-    pending: method === "rule" && a.results.some((r) => r.method === "ai_group"), texts: { label: q.label, before: text(a, p.label), after: text(b, q.label) },
+    post: !pa && !pb ? null : { scores: modelsOf("copy").map((m) => ({ model: m.id, before: pa?.x.scores[m.id] ?? null, after: pb?.x.scores[m.id] ?? null })), before: a.input.variants[Math.max(ka, 0)]?.post ?? "", after: b.input.variants[Math.max(kb, 0)]?.post ?? "", method: pa && pb && pa.r.method !== pb.r.method ? `${METHOD_LABEL[pa.r.method]}／${METHOD_LABEL[pb.r.method]}` : "" },
+    pending: method === "rule" && has(a, "ai_group"), texts: { label: q.label, before: text(a, p.label), after: text(b, q.label) },
   };
 }
 
@@ -903,7 +1027,7 @@ export const PILOT = [["B01", "JOJO", "退一步海闊天空", 79.3], ["B02", "L
 export function pilotProject(ep: string, title: string, score: number, now: string, source: string): Project {
   const name = `鳥有歪理 ${ep} ${title}`;
   const input: Input = { mode: "video", name, series: "鳥有歪理", episode: ep, abKind: AB_KINDS[0][0], roastKind: "video", productName: "", size: "", material: "", leadTime: "", cost: null, seconds: null, variants: [{ ...emptyVariant("原始劇本"), text: "" }], plan: "quick", segments: [GENERAL], auto: true, split: false };
-  const dims = VIDEO_DIMS.map((d) => ({ ...d, score: null, good: [], bad: [] }));
+  const dims = dimsOf(MODELS.find((m) => m.id === "V1.0")!).map((d) => ({ ...d, score: null, good: [], bad: [] }));
   const blank: Crowd = { n: 0, score, dims: {} };
   const result: Result = {
     id: `pilot-${ep}`, at: now, method: "history", model: "V1.0", thresholds: DEFAULT_THRESHOLDS, persona: "首輪盲測", segments: [GENERAL], want: 0, eligible: 0, n: 0, short: false, pick: 0, score, level: decide(score, 100), compare: null, checks: [],

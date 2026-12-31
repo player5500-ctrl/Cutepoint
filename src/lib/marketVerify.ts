@@ -79,6 +79,7 @@ export function ytActualOf(y: YtVideo, w: Win, now: Date, through: string): Actu
 
 export interface Tracked {
   id: string; name: string; series: string; episode: string; predictedAt: string; method: string; model: string; scores: Record<string, number | null>; dims: Record<string, number | null>;
+  post?: Record<string, number | null>; // 鎖定當下的社群貼文分數（另列，不併入排名）
   videos: { platform: P3; key: string; title: string; url: string; at: string; early: boolean; windows: Record<Win, Actual> }[];
   gone: P3[]; // 已關聯但平台資料裡找不到
 }
@@ -96,7 +97,7 @@ export function buildTracked(rows: IndexRow[], reels: Record<string, Reel>, yt: 
       const windows = Object.fromEntries(WINS.map((w) => [w, r ? actualOf(r, w, now) : ytActualOf(y!, w, now, yt.dataThrough)])) as Record<Win, Actual>;
       videos.push({ platform: p, key, title: r?.title ?? y!.title, url: r?.url ?? `https://www.youtube.com/watch?v=${encodeURIComponent(key.slice(3))}`, at, early: t.prediction.at < at, windows });
     }
-    return { id: x.id, name: x.name, series: x.series, episode: x.episode, predictedAt: t.prediction.at, method: METHOD_LABEL[t.prediction.method], model: x.model, scores: t.prediction.scores, dims: t.prediction.dims, videos, gone };
+    return { id: x.id, name: x.name, series: x.series, episode: x.episode, predictedAt: t.prediction.at, method: METHOD_LABEL[t.prediction.method], model: x.model, ...(t.prediction.post ? { post: t.prediction.post } : {}), scores: t.prediction.scores, dims: t.prediction.dims, videos, gone };
   });
 }
 

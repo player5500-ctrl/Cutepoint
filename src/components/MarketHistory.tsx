@@ -54,7 +54,7 @@ export default function MarketHistory({ home, open, reload, onCopy, onRetest }: 
                 <span className="block text-[11px] font-semibold text-brand-muted">{taipeiDay(r.createdAt)}｜{MODE_LABEL[r.mode]}{r.series ? `｜${r.series}` : ""}{r.episode ? ` ${r.episode}` : ""}｜V{r.versions}</span>
                 <span className="block text-[11px] font-semibold text-brand-muted">{METHOD_LABEL[r.method]}・{r.model}｜{verifyState(r)}</span>
               </span>
-              <span className="text-right shrink-0"><span className="block text-2xl font-black text-brand-dark">{r.score ?? "—"}</span><span className="block text-[11px] font-bold">{LEVELS[r.level].dot} {LEVELS[r.level].name}</span></span>
+              <span className="text-right shrink-0"><span className="block text-2xl font-black text-brand-dark">{r.score ?? "—"}</span><span className="block text-[11px] font-bold">{LEVELS[r.level].dot} {LEVELS[r.level].name}</span>{r.post !== undefined && <span className="block text-[11px] font-bold text-brand-muted">貼文另計 {r.post ?? "未評估"}</span>}</span>
             </button>
             <span className="grid grid-cols-3 gap-1.5 sm:flex">
               {!r.seed && <button type="button" className={btn} onClick={() => get(r.id, (p) => onCopy(p.versions[p.versions.length - 1].input, p.name))}>複製</button>}

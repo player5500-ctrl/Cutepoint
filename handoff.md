@@ -1,7 +1,50 @@
 # handoff｜Cutepoint 官網
 
-## Current Task（2026-12-31）：AI 市調室「一鍵產生改善版本」
-- **Status**：本機（雲端複本）完成並測試通過，commit 在 `feature/market-improve`。**未 push、未部署；Preview 與正式站未驗收**
+## Current Task（2026-12-31）：AI 市調室「抽樣方式（一般／精準）＋劇本與社群貼文分開評分」
+- **Status**：本機（雲端 Linux 複本）完成並測試通過，commit 在 `feature/market-sampling-split`。**未 push、未部署；Preview 與正式站未驗收；正式資料未動**
+- **Completed**：
+  - 表單「受眾與抽樣方式」區塊：一般市調／精準市調單選、目標受眾、符合任一項／符合全部、勾選後即時顯示原庫符合人數、一鍵改用另一種方式（保留已填內容）
+  - 精準抽樣 `expandPersonas()`：保留原庫符合者，用固定種子生成符合條件的合成人物補到 1,000；獨立編號 `PX-…`、去重、欄位合理性檢查；不足時回報缺口與原因、不放寬條件；原庫唯讀
+  - 短影音新增「社群貼文（選填）」欄；劇本用 V1.2、貼文用 C1.1 各自評分；結果頁「劇本預測」「社群文案」兩張卡，各有建議與「一鍵產生改善版本」；沒有貼文時可「依劇本產生貼文草稿」
+  - ChatGPT 指令與貼回欄位分成劇本、貼文兩組，testKey 含作品與版本，錯欄、錯版、錯作品都拒收
+  - 歷史清單、版本比較、成效驗證、預測鎖定、Excel、PDF 都分欄顯示；報告列出抽樣方式、原庫／擴充人數、種子、生成器、抽樣識別碼與聲明
+- **Remaining**：使用者 push 分支 → Preview 驗收（桌機＋手機）→ 決定是否上線
+- **Key Decisions / Reasons**：
+  - 不做資料遷移：全部用既有 JSON 的選填欄位（`input.sampling／match`、`variant.post`、`result.sample`、`result.part:"post"`、`row.post`、`prediction.post`）；舊紀錄沒有這些欄位時照原樣顯示，抽樣方式顯示「未知」
+  - 貼文結果是同一個版本裡另一筆 `part:"post"` 的結果，不併入主分數；`mainResult()` 與比較都會略過它
+  - V1.2 九項權重與 V1.1 相同，只改兩項的名稱與規則（內容轉傳潛力、角色／系列期待感）；評分前先把口號句拿掉（`Ctx.core`），所以加不加「記得按讚追蹤分享」分數一樣
+  - 舊模型（V1.1／V1.0／C1.0）保留原規則 `RULES`，舊紀錄不重算；新舊程式 41 組舊模型分數相同
+  - 精準市調一定是 1,000 人、一定要先選目標受眾；毒舌審查的 100 位不擴充
+  - 只填貼文、沒有劇本的短影音市調，自動改走社群文案流程（不然劇本卡會是空的）
+  - 劇本欄混入 hashtag／貼文語句只提醒、不自動拆（自動拆會改到使用者的內容）
+  - `fingerprintText` 改 rules:4，同內容重跑會建立新結果
+- **Important Modified Files**：`src/lib/{personas,market,marketVerify}.ts`、`src/app/api/admin/market/route.ts`、`src/components/{MarketRoom,MarketReport,MarketImprove,MarketHistory,MarketVerify,MarketSettings}.tsx`、`src/components/marketPrint.ts`、`scripts/check-market.mjs`、`docs/AI市調室.md`
+- **Validation**（雲端 Linux 複本，隔離假資料）：
+  - `node --experimental-strip-types scripts/check-market.mjs` 36 項、`npm run check:analytics`、`npx tsc --noEmit`、`npm run lint`、`npm run build` 全部 PASS
+  - 固定測試庫 1,000 位、137 位養鳥：一般 137（目標 1,000）、快速 100、精準 1,000＝原庫 137＋擴充 863，全部符合；原庫仍 1,000 位、內容雜湊不變（`99f583dad5a5b4fe`）
+  - 實際人物庫（養鳥 98 位）：精準＝98＋902；養鳥＋短影音（任一項）＝629＋371
+  - B05 劇本搭配「無貼文／貼文A／貼文B」：劇本九項、總分 76.5（V1.2）、建議、樣本編號完全相同；貼文A C1.1 64.5、貼文B 76.3；固定貼文換劇本，貼文結果相同
+  - 加上「記得按讚追蹤分享」：3 個劇本 × 2 個系列，轉傳與期待感兩項都沒有變高
+  - Chromium 桌機 1280／手機 390：抽樣與分欄流程 77/77、改稿流程 79/79、樣本流程 42/42、單一版本 44/44、A/B 另存 18/18、手機影片補測 8/8
+- **未執行**：Preview、正式站、真的把指令貼到 ChatGPT（用模擬的回覆測匯入）、實體手機、螢幕報讀器；「只有 MP4」只有單元測試，沒有在新版畫面另外做瀏覽器實測；價格市調與商品市調沒有動也沒有另外重測畫面
+- **Current Problems**：無已知失敗項目
+- **Risks**：
+  - 擴充人物是依條件生成的，等於在目標族群內放大，不代表真實市場比例；畫面與報告都有聲明
+  - 生成器的合理性檢查（`plausible`）比原庫嚴，原庫有 6 位不符合（25 歲以下高所得），只用來檢查新生成的人
+  - 來源與欄位關係寫在 `limits` 的文字行，格式被改就讀不到
+  - 歷史清單的主分數仍是劇本分，貼文分以「貼文另計」顯示
+- **Next Step**：`git push origin feature/market-sampling-split` → 在 Preview 用桌機與手機驗收抽樣切換、分欄輸入、結果、改稿、回測 → 通過後才 `git push origin HEAD:main`；驗收產生的 Preview 資料記得清掉
+- **Pitfalls**：
+  - 改稿面板的輸入框名稱：改稿是「改善草稿」，依劇本起草是「貼文草稿」
+  - 「更多動作」是 `<details>`，套用改稿後會保持展開，自動化測試要直接設 `open`，不要用點擊切換
+  - 文案和劇本的項目都有 `share` 這個鍵，判斷貼錯欄要用「是否含另一種內容才有的鍵」
+  - `taste()` 會讀全文與最後一句，口號要先拿掉再算，否則會間接加分
+  - 裝置上 `git status` 顯示 20 多個檔案被修改是換行符號造成的；用 `git -c core.autocrlf=true status` 看才是真的
+- **Git**：`feature/market-sampling-split`，基準 `b661f18`（= origin/main）
+
+---
+# 前一任務：AI 市調室「一鍵產生改善版本」
+- **Status**：**12/31 已在 origin/main（`b661f18`，使用者推送）**；正式站沒有另外做驗收，Preview 也沒有驗收
 - **Completed**：結果頁「最優先建議」下方加入口；規則改稿（只刪或搬既有句子）；原版／草稿對照、差異標記、可編輯；沒有安全改法時提供手動編輯與 ChatGPT 改稿指令／貼回；「套用並重測」建立下一個版本並記錄來源；比較改成和來源版本比，V1.0／V1.1 分列；手動修改與「新增市調」草稿的離開／取代保護
 - **Remaining**：使用者 push 分支 → Preview 驗收 → 決定是否上線
 - **Key Decisions / Reasons**：

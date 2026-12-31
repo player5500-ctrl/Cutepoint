@@ -5,7 +5,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import MarketImprove, { Marked } from "@/components/MarketImprove";
 import { box, btn, call, download, field, primary, PrivateMedia, tw, type Home } from "@/components/MarketRoom";
 import { printReport } from "@/components/marketPrint";
-import { decide, diffConditions, diffSentences, diffVersions, domainOf, sourceOf, FILM_DIMS, filmOf, LEVELS, mainResult, METHOD_LABEL, MIN_COVERAGE, MODE_LABEL, MODELS, SAMPLING, shortReason, SOURCE_LABEL, stripTitle, versionFacts, videoStatus, WORDING, type Input, type Project, type Result, type Version } from "@/lib/market";
+import { decide, diffConditions, diffSentences, DISCLAIMER, diffVersions, domainOf, modelsOf, postOf, SAMPLING_LABEL, sourceOf, FILM_DIMS, filmOf, LEVELS, mainResult, METHOD_LABEL, MIN_COVERAGE, MODE_LABEL, MODELS, SAMPLING, shortReason, SOURCE_LABEL, stripTitle, versionFacts, videoStatus, WORDING, type Input, type Project, type Result, type Version } from "@/lib/market";
 import { actualLine, PLATFORM_NAME, suggestVideos, type Tracked } from "@/lib/marketVerify";
 
 const show = (n: number | null | undefined) => (n === null || n === undefined ? "未評估" : n);
@@ -31,6 +31,26 @@ function Facts({ cols }: { cols: { name: string; v: Version; k: number }[] }) {
   return (
     <div className="overflow-x-auto"><table className="w-full table-fixed text-xs font-semibold"><thead><tr className="text-left text-brand-muted"><th className="w-24">項目</th>{data.map((d) => <th key={d.name} className="pl-2 break-words">{d.name}</th>)}</tr></thead>
       <tbody>{rows.map(([t, get]) => <tr key={t} className="border-t border-brand-border/60 align-top"><th scope="row" className="py-1.5 text-left font-bold">{t}</th>{data.map((d) => <td key={d.name} className="py-1.5 pl-2 break-words">{get(d)}</td>)}</tr>)}</tbody></table></div>
+  );
+}
+
+/** ChatGPT 手動流程的一份指令＋貼回。劇本與社群貼文各用一份，核對碼不同，貼錯欄會被擋下 */
+function Gpt({ p, v, post, onSaved }: { p: Project; v: Version; post?: boolean; onSaved: (p: Project) => void }) {
+  const [prompt, setPrompt] = useState("");
+  const [paste, setPaste] = useState("");
+  const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
+  const part = post ? "post" : "script", what = post ? "貼文評估" : "ChatGPT 分析", back = post ? "貼回貼文評估結果" : "貼回 AI 分析結果";
+  useEffect(() => { call("", { action: "prompt", id: p.id, version: v.no, part }).then((j) => setPrompt(j.prompt)).catch((e) => setNote({ ok: false, text: e.message })); }, [p.id, v.no, part]);
+  const copy = async () => { try { await navigator.clipboard.writeText(prompt); setNote({ ok: true, text: "已複製指令。" }); } catch { setNote({ ok: true, text: "瀏覽器不允許自動複製，請從「查看指令內容」手動複製。" }); } };
+  return (
+    <div className="space-y-2 rounded-xl border border-brand-border p-3">
+      <p className="font-black">{post ? "社群貼文（只評貼文，不讀劇本）" : domainOf(v.input) === "video" ? "劇本（不看貼文）" : "分析指令"}</p>
+      <button type="button" className={btn} disabled={!prompt} onClick={copy}>{prompt ? `複製${post ? "貼文評估指令" : " ChatGPT 分析指令"}` : "產生指令中…"}</button>
+      {prompt && <details><summary className="cursor-pointer text-brand-muted">查看指令內容</summary><textarea readOnly rows={8} aria-label={post ? "貼文評估指令" : "分析指令"} className={`${field} font-mono !text-[11px]`} value={prompt} /></details>}
+      <textarea rows={4} aria-label={back} placeholder={`貼上 ChatGPT 對「${what}」的完整回覆（JSON）`} className={field} value={paste} onChange={(e) => setPaste(e.target.value)} />
+      {note && <p role={note.ok ? "status" : "alert"} className={note.ok ? "text-sky-800" : "font-bold text-rose-700"}>{note.text}</p>}
+      <button type="button" className={primary} disabled={!paste.trim()} onClick={() => call("", { id: p.id, action: "paste", version: v.no, text: paste, part }).then((j) => { setPaste(""); onSaved(j.project); }).catch((e) => setNote({ ok: false, text: e.message }))}>{back}</button>
+    </div>
   );
 }
 
@@ -81,8 +101,7 @@ export default function MarketReport({ id, notice, home, onBack, onChanged, onRe
   const [model, setModel] = useState("");
   const [pick, setPick] = useState(-1);
   const [panel, setPanel] = useState<"" | "fix" | "track" | "gpt" | "export" | "improve">("");
-  const [paste, setPaste] = useState("");
-  const [prompt, setPrompt] = useState("");
+  const [impPost, setImpPost] = useState(false);
   const detail = useRef<HTMLDivElement>(null);
   const top = useRef<HTMLDivElement>(null);
   const [expand, setExpand] = useState(false);
@@ -109,7 +128,7 @@ export default function MarketReport({ id, notice, home, onBack, onChanged, onRe
   const score = x.scores[mid] ?? null;
   const level = decide(score, x.coverage, r.thresholds);
   const L = LEVELS[level];
-  const seed = r.method === "history";
+  const seed = r.method === "history", own = v.results.filter((y) => y.part !== "post");
   // 有改稿來源就和來源版本比（可能不是上一版），否則和上一版比
   const src = sourceOf(v);
   const prev = (src && p.versions.find((y) => y.no === src.no)) || p.versions.find((y) => y.no === v.no - 1);
@@ -124,12 +143,18 @@ export default function MarketReport({ id, notice, home, onBack, onChanged, onRe
   const sampleInfo = <>
     <span className="block">{people}{!seed && `・${r.segments.join("、")}`}</span>
     {r.method === "rule" && <span className="block">分析方式：{SAMPLING}</span>}
+    {!seed && (r.sample ? <span className="block">{r.sample.mode === "precise" ? "精準市調" : "一般市調"}：原庫 {r.sample.base.toLocaleString("en-US")} 位{r.sample.mode === "precise" && `＋擴充 ${r.sample.extra.toLocaleString("en-US")} 位（合成）`}{r.segments.length > 1 && `・${r.sample.match === "all" ? "符合全部" : "符合任一項"}`}</span> : <span className="block">抽樣設定：未知（舊紀錄沒有記）</span>)}
+    {r.groups && <span className="block">隨機分組，各版本實際人數：{Object.entries(r.groups).map(([g, ids]) => `${g} ${ids.length} 位`).join("、")}</span>}
     {why && <span className="block text-amber-700">人數說明：{why}。{r.n < 100 ? "人數少，結果僅供參考。" : ""}</span>}
   </>;
   const st = videoStatus(p, v, k);
   const hasScript = !!stripTitle(v.input.variants[k]?.text ?? "");
   const oldWording = isVideo && r.method === "rule" && !r.limits.includes(WORDING);
-  const openGpt = () => guard(() => { setPanel("gpt"); if (!prompt) call("", { action: "prompt", id: p.id, version: v.no }).then((j) => setPrompt(j.prompt)).catch((e) => setErr(e.message)); });
+  const openGpt = () => guard(() => setPanel("gpt"));
+  // 社群貼文有自己的結果（文案模型）；和劇本分開，不合併
+  const po = v.input.mode === "video" ? postOf(v, k) : null, pm = modelsOf("copy")[0].id, poScore = po ? po.x.scores[pm] ?? null : null, poLevel = po ? LEVELS[decide(poScore, po.x.coverage, r.thresholds)] : null;
+  const openImprove = (post: boolean) => guard(() => { if (panel === "improve" && impPost === post) setPanel(""); else { setImpPost(post); setPanel("improve"); } });
+  const sameScript = prev && isVideo && hasScript && (prev.input.variants.find((y) => y.label === v.input.variants[k]?.label)?.text ?? "") === (v.input.variants[k]?.text ?? "");
   const nextAction = {
     addVideo: ["加入成片", () => onRetest(p, v.input)], rate: ["用 ChatGPT 評估成片", openGpt], link: ["連結發布影片", () => guard(() => setPanel("track"))],
     actual: ["查看實際成效", () => actualRef.current?.scrollIntoView({ behavior: "smooth", block: "center" })],
@@ -146,22 +171,55 @@ export default function MarketReport({ id, notice, home, onBack, onChanged, onRe
       <div className="flex flex-wrap items-center gap-2">
         <button type="button" className={btn} onClick={onBack}>← 返回</button>
         <h3 className="text-base font-black text-brand-dark min-w-0 flex-1 basis-40 break-words">{p.name}</h3>
-        {p.versions.length > 1 && <select aria-label="版本" className={`${field} !w-auto`} value={v.no} onChange={(e) => { const n = Number(e.target.value); guard(() => { setNo(n); setRid(""); setPick(-1); setPrompt(""); setPaste(""); setPanel(""); }); }}>{p.versions.map((y) => <option key={y.no} value={y.no}>V{y.no}　{tw(y.at)}</option>)}</select>}
+        {p.versions.length > 1 && <select aria-label="版本" className={`${field} !w-auto`} value={v.no} onChange={(e) => { const n = Number(e.target.value); guard(() => { setNo(n); setRid(""); setPick(-1); setPanel(""); }); }}>{p.versions.map((y) => <option key={y.no} value={y.no}>V{y.no}　{tw(y.at)}</option>)}</select>}
       </div>
       {msg && <p role="status" className="rounded-2xl bg-sky-50 border border-sky-200 p-3 text-xs font-bold text-sky-800">{msg}</p>}
       {err && <p role="alert" className="rounded-2xl bg-rose-50 border border-rose-200 p-3 text-xs font-bold text-rose-700">{err}</p>}
 
       {isVideo && (
         <section className={`${box} p-4 sm:p-6 space-y-3 text-brand-dark`} aria-label="市調結果摘要">
-          <div className="grid md:grid-cols-3 gap-2 text-xs font-semibold">
+          <div className="flex flex-col sm:flex-row gap-2">
+            <button type="button" className={primary} onClick={nextAction[1]}>{nextAction[0]}</button>
+            <button type="button" className={btn} onClick={() => onRetest(p, p.versions[p.versions.length - 1].input)}>修改劇本重測</button>
+          </div>
+          <div className={`grid md:grid-cols-2 ${v.input.mode === "video" ? "xl:grid-cols-4" : "xl:grid-cols-3"} gap-2 text-xs font-semibold`}>
             <div className="rounded-2xl border border-brand-border p-3 space-y-1">
               <h4 className="text-sm font-black">劇本預測｜{SOURCE_LABEL[r.method]}</h4>
               <p className="flex flex-wrap items-center gap-2"><span className={score === null ? "text-xl font-black text-gray-500" : "text-4xl font-black"}>{score ?? "未評估"}</span>{score !== null && <span className={`rounded-xl border px-2 py-1 font-black ${L.tone}`}>{L.dot} {L.name}</span>}</p>
               <p>評估對象：{hasScript ? "劇本文字" : seed ? "歷史劇本（只有總分）" : "沒有劇本文字"}</p>
               <p>測試版本 V{v.no}{r.variants.length > 1 ? `・${x.label}` : ""}　規則版本 {mid}</p>
+              {sameScript && <p className="text-brand-muted">劇本文字和 V{prev!.no} 相同（沒有修改），用這個版本的條件重算。</p>}
               <p className="text-brand-muted">{sampleInfo}</p>
-              {v.results.length > 1 && <select aria-label="分析方法" className={field} value={r.id} onChange={(e) => { const n = e.target.value; guard(() => { setRid(n); setPick(-1); }); }}>{v.results.map((y) => <option key={y.id} value={y.id}>{METHOD_LABEL[y.method]} {tw(y.at)}</option>)}</select>}
+              {own.length > 1 && <select aria-label="分析方法" className={field} value={r.id} onChange={(e) => { const n = e.target.value; guard(() => { setRid(n); setPick(-1); }); }}>{own.map((y) => <option key={y.id} value={y.id}>{METHOD_LABEL[y.method]} {tw(y.at)}</option>)}</select>}
+              <div className="rounded-xl bg-brand-peach-light p-2">
+                <p className="text-[11px] font-bold text-brand-muted">最優先建議</p>
+                <p className="font-black break-words">{seed ? "貼上劇本重測，才有各項分析" : x.topFix || (level === "none" ? "資料不足" : "沒有抓到明顯項目")}</p>
+                {!seed && x.worst && <p>依據：{x.worst}</p>}
+                {oldWording && <p className="text-[11px] text-brand-muted">原版建議文字（V{v.no}，{tw(r.at)} 分析），保留原文。</p>}
+              </div>
+              <button type="button" className={`${btn} w-full`} aria-expanded={panel === "improve" && !impPost} onClick={() => openImprove(false)}>一鍵產生改善版本</button>
             </div>
+            {v.input.mode === "video" && (
+              <div className="rounded-2xl border border-brand-border p-3 space-y-1" aria-label="社群文案">
+                <h4 className="text-sm font-black">社群文案｜{po ? SOURCE_LABEL[po.r.method] : "尚未提供"}</h4>
+                {po && poLevel ? <>
+                  <p className="flex flex-wrap items-center gap-2"><span className={poScore === null ? "text-xl font-black text-gray-500" : "text-4xl font-black"}>{poScore ?? "未評估"}</span>{poScore !== null && <span className={`rounded-xl border px-2 py-1 font-black ${poLevel.tone}`}>{poLevel.dot} {poLevel.name}</span>}</p>
+                  <p>評估對象：社群貼文（只讀貼文，不讀劇本）</p>
+                  <p>測試版本 V{v.no}　文案模型 {pm}</p>
+                  <p className="text-brand-muted">和劇本用同一批虛擬消費者；分數各算各的，不平均。</p>
+                  <div className="rounded-xl bg-brand-peach-light p-2">
+                    <p className="text-[11px] font-bold text-brand-muted">最優先建議</p>
+                    <p className="font-black break-words">{po.x.topFix || "沒有抓到明顯項目"}</p>
+                    {po.x.worst && <p>依據：{po.x.worst}</p>}
+                  </div>
+                  <button type="button" className={`${btn} w-full`} aria-expanded={panel === "improve" && impPost} onClick={() => openImprove(true)}>一鍵產生改善版本</button>
+                </> : <>
+                  <p className="text-base font-black text-gray-600">尚未提供，可選填</p>
+                  <p className="text-brand-muted">沒有貼文不會算零分，也不會拉低劇本分數。</p>
+                  {hasScript && <button type="button" className={`${btn} w-full`} aria-expanded={panel === "improve" && impPost} onClick={() => openImprove(true)}>依劇本產生貼文草稿</button>}
+                </>}
+              </div>
+            )}
             <div className="rounded-2xl border border-brand-border p-3 space-y-1">
               <h4 className="text-sm font-black">成片評估</h4>
               {st.film ? <><p className="text-base font-black">ChatGPT 回報已檢視，請核對版本</p><p>11 項明細在「詳細評分」。</p></> : <p className="text-base font-black text-gray-600">尚未分析畫面與聲音</p>}
@@ -183,17 +241,6 @@ export default function MarketReport({ id, notice, home, onBack, onChanged, onRe
           </div>
           {level === "none" && !seed && hasScript && <p className="text-xs font-bold text-amber-700">⚠ 能評估的項目只占權重 {x.coverage}%（需要 {MIN_COVERAGE}%）。</p>}
           {r.compare && <p className="rounded-2xl p-3 text-sm font-black bg-gray-100">劇本比較：{r.compare.winner ? `相對較好：${r.compare.winner}` : r.compare.limited ? "差異有限，沒有明確贏家" : "資料不足，無法比較"}<span className="block text-xs font-semibold">{r.compare.note}　發布前請確認實際要發的版本。</span></p>}
-          <div className="rounded-2xl bg-brand-peach-light p-3">
-            <p className="text-[11px] font-bold text-brand-muted">最優先建議</p>
-            <p className="text-base font-black break-words">{seed ? "貼上劇本重測，才有各項分析" : x.topFix || (level === "none" ? "資料不足" : "沒有抓到明顯項目")}</p>
-            {!seed && x.worst && <p className="text-xs font-semibold">依據：{x.worst}</p>}
-            {oldWording && <p className="text-[11px] font-semibold text-brand-muted">原版建議文字（V{v.no}，{tw(r.at)} 分析），保留原文。</p>}
-          </div>
-          <div className="flex flex-col sm:flex-row gap-2">
-            <button type="button" className={primary} onClick={nextAction[1]}>{nextAction[0]}</button>
-            <button type="button" className={btn} aria-expanded={panel === "improve"} onClick={() => toggle("improve")}>一鍵產生改善版本</button>
-            <button type="button" className={btn} onClick={() => onRetest(p, p.versions[p.versions.length - 1].input)}>修改劇本重測</button>
-          </div>
           <details>
             <summary className="cursor-pointer text-xs font-bold text-brand-muted min-h-[36px]">更多動作</summary>
             <div className="grid grid-cols-2 sm:flex sm:flex-wrap gap-2 pt-2">
@@ -212,7 +259,7 @@ export default function MarketReport({ id, notice, home, onBack, onChanged, onRe
           <div><span className="block text-[11px] font-bold text-brand-muted">綜合評分（滿分 100）</span><span className="text-5xl font-black text-brand-dark">{score ?? "—"}</span></div>
           <div className={`rounded-2xl border px-4 py-3 ${L.tone}`}><span className="block text-[11px] font-bold">{L.dot} {L.name}</span><span className="block text-base font-black">{L.text}</span></div>
           <div className="text-[11px] font-bold text-brand-muted leading-relaxed">
-            {v.results.length > 1 ? <select aria-label="分析方法" className="border border-gray-300 rounded-lg px-2 py-1.5 bg-white text-brand-dark" value={r.id} onChange={(e) => { const n = e.target.value; guard(() => { setRid(n); setPick(-1); }); }}>{v.results.map((y) => <option key={y.id} value={y.id}>{METHOD_LABEL[y.method]} {tw(y.at)}</option>)}</select> : <span className="text-brand-dark">{METHOD_LABEL[r.method]}</span>}
+            {own.length > 1 ? <select aria-label="分析方法" className="border border-gray-300 rounded-lg px-2 py-1.5 bg-white text-brand-dark" value={r.id} onChange={(e) => { const n = e.target.value; guard(() => { setRid(n); setPick(-1); }); }}>{own.map((y) => <option key={y.id} value={y.id}>{METHOD_LABEL[y.method]} {tw(y.at)}</option>)}</select> : <span className="text-brand-dark">{METHOD_LABEL[r.method]}</span>}
             {seed ? <span className="block">V1.0・尚待實際驗證</span> : sampleInfo}
             {models.length > 1 && <span className="inline-flex gap-1 mt-1">{models.map((m) => <button key={m.id} type="button" aria-pressed={mid === m.id} onClick={() => setModel(m.id)} className={`px-2 py-1 rounded-lg border ${mid === m.id ? "bg-brand-dark text-white" : "bg-white"}`}>{m.id} {show(x.scores[m.id])}</button>)}</span>}
           </div>
@@ -225,22 +272,22 @@ export default function MarketReport({ id, notice, home, onBack, onChanged, onRe
           </dl>
         )}
         <div className="grid grid-cols-2 sm:flex sm:flex-wrap gap-2 pt-1">
-          <button type="button" className={`${btn} col-span-2`} aria-expanded={panel === "improve"} onClick={() => toggle("improve")}>一鍵產生改善版本</button>
+          <button type="button" className={`${btn} col-span-2`} aria-expanded={panel === "improve"} onClick={() => openImprove(false)}>一鍵產生改善版本</button>
           <button type="button" className={btn} onClick={() => { setExpand(true); setTimeout(() => detail.current?.scrollIntoView({ behavior: "smooth" }), 50); }}>查看詳細分析</button>
           <button type="button" className={btn} aria-expanded={panel === "fix"} onClick={() => toggle("fix")}>產生改善建議</button>
           <button type="button" className={`${btn} !bg-brand-orange !text-white !border-brand-orange`} onClick={() => onRetest(p, p.versions[p.versions.length - 1].input)}>修改後重新測試</button>
           {domain === "copy" && <button type="button" className={btn} aria-expanded={panel === "track"} onClick={() => toggle("track")}>{p.track ? "成效追蹤中" : "加入成效追蹤"}</button>}
           <button type="button" className={btn} aria-expanded={panel === "export"} onClick={() => toggle("export")}>匯出報告</button>
-          {!seed && <button type="button" className={btn} aria-expanded={panel === "gpt"} onClick={() => { toggle("gpt"); if (!prompt) call("", { action: "prompt", id: p.id, version: v.no }).then((j) => setPrompt(j.prompt)).catch((e) => setErr(e.message)); }}>用 ChatGPT 分析</button>}
+          {!seed && <button type="button" className={btn} aria-expanded={panel === "gpt"} onClick={() => toggle("gpt")}>用 ChatGPT 分析</button>}
         </div>
       </section>}
 
       {panel === "fix" && <div className={`${box} p-4 sm:p-5 space-y-2 text-sm font-semibold text-brand-dark`}><h4 className="font-black">改善建議（依影響大小排序）</h4>{x.fixes.length ? <><ol className="list-decimal pl-5 space-y-1">{x.fixes.map((f) => <li key={f}>{f}</li>)}</ol><button type="button" className={btn} onClick={() => copy(x.fixes.map((f, n) => `${n + 1}. ${f}`).join("\n"), "已複製改善建議。")}>複製</button></> : <p className="text-brand-muted">{seed || level === "none" ? "資料不足，請先補上內容再測一次。" : "規則沒有抓到需要改的項目。可以用 ChatGPT 再檢查一次。"}</p>}</div>}
       {panel === "track" && <TrackPanel key={v.no} p={p} home={home} version={v.no} extra={split} save={async (links, version) => { if (await act({ action: "track", links, version }, "已加入成效追蹤，預測已鎖定。到「成效驗證」查看實際數據。")) setPanel(""); }} />}
       {panel === "improve" && (
-        <MarketImprove key={`${v.no}:${k}:${r.id}`} p={p} v={v} k={k} x={x} guard={guard} setDirty={setDirty} onClose={() => setPanel("")} onAddText={() => onRetest(p, v.input)}
+        <MarketImprove key={`${v.no}:${k}:${r.id}:${impPost}`} p={p} v={v} k={k} x={impPost ? po?.x ?? null : x} post={impPost} guard={guard} setDirty={setDirty} onClose={() => setPanel("")} onAddText={() => onRetest(p, v.input)}
           onApplied={(proj, n, reused) => {
-            setP(proj); setNo(n); setRid(""); setPick(k); setPanel(""); setPrompt(""); setErr(""); onChanged();
+            setP(proj); setNo(n); setRid(""); setPick(k); setPanel(""); setErr(""); onChanged();
             setMsg(reused ? `內容和既有的 V${n} 完全相同，直接開啟，沒有重複建立。` : `已建立 V${n}（改稿來源 V${v.no}）。V${v.no} 和它的成片評估、發布影片、實績都沒有變動。`);
             setTimeout(() => cmp.current?.scrollIntoView({ behavior: "smooth", block: "start" }), 150);
           }} />
@@ -250,22 +297,30 @@ export default function MarketReport({ id, notice, home, onBack, onChanged, onRe
         <div className={`${box} p-4 sm:p-5 space-y-3 text-xs font-semibold text-brand-dark`}>
           <h4 className="text-sm font-black">用你的 ChatGPT 手動分析（不需要 API，系統不會產生費用）</h4>
           {isVideo && <p className="rounded-xl bg-amber-50 border border-amber-200 p-3 text-amber-800">要評估成片，請把 V{v.no} 的同一支影片交給 ChatGPT 實際檢視，再把結果匯回來。附了附件、檔名或秒數都不代表看過影片。系統不會自動傳送任何檔案。</p>}
-          <ol className="list-decimal pl-5 space-y-1"><li>按「複製 ChatGPT 分析指令」。</li><li>到 ChatGPT 貼上{v.input.variants.some((y) => y.files.length) ? "，並附上同樣的圖片或影片" : ""}。</li><li>把整段回覆貼到下面，按「貼回 AI 分析結果」。</li></ol>
-          <button type="button" className={btn} disabled={!prompt} onClick={() => copy(prompt, "已複製分析指令。")}>{prompt ? "複製 ChatGPT 分析指令" : "產生指令中…"}</button>
-          {prompt && <details><summary className="cursor-pointer text-brand-muted">查看指令內容</summary><textarea readOnly rows={8} aria-label="分析指令" className={`${field} font-mono !text-[11px]`} value={prompt} /></details>}
-          <textarea rows={5} aria-label="貼回 AI 分析結果" placeholder="貼上 ChatGPT 的完整回覆（JSON）" className={field} value={paste} onChange={(e) => setPaste(e.target.value)} />
-          <button type="button" className={primary} disabled={!paste.trim()} onClick={async () => { if (await act({ action: "paste", version: v.no, text: paste }, "已存入 ChatGPT 結果。規則模擬的結果仍保留，可在上方切換。")) { setPaste(""); setPanel(""); setRid(""); } }}>貼回 AI 分析結果</button>
+          <ol className="list-decimal pl-5 space-y-1"><li>複製指令。</li><li>到 ChatGPT 貼上{v.input.variants.some((y) => y.files.length) ? "，並附上同樣的圖片或影片" : ""}。</li><li>把整段回覆貼回同一格。</li></ol>
+          {po && <p className="text-brand-muted">劇本和社群貼文各有一份指令，結果也分開存。貼錯格會被擋下，不會覆蓋另一邊。</p>}
+          <Gpt key={`${v.no}:s`} p={p} v={v} onSaved={(proj) => { setP(proj); setMsg("已存入 ChatGPT 結果。規則模擬的結果仍保留，可在上方切換。"); setPanel(""); setRid(""); onChanged(); }} />
+          {v.input.mode === "video" && v.input.variants[k]?.post && <Gpt key={`${v.no}:p`} post p={p} v={v} onSaved={(proj) => { setP(proj); setMsg("已存入社群貼文的 ChatGPT 評估。劇本的結果沒有變動。"); setPanel(""); onChanged(); }} />}
         </div>
       )}
 
       {diff && (
         <section ref={cmp} aria-label="版本比較結果" className={`${box} p-4 sm:p-5 space-y-2 text-xs sm:text-sm font-semibold text-brand-dark scroll-mt-24`}>
           <h4 className="font-black">與 V{prev!.no} 比較（{diff.note}）</h4>
-          {src && <p className="text-brand-muted">改稿來源：V{src.no}{src.label && `・${src.label}`}｜{src.how}。這是模擬結果，不是真人訪談；分數可能持平或退步。</p>}
+          {src && <p className="text-brand-muted">改稿來源：V{src.no}{src.label && `・${src.label}`}｜{src.how}{src.field && `（只改${src.field}，另一欄原樣帶過來）`}。這是模擬結果，不是真人訪談；分數可能持平或退步。</p>}
           {diff.differs.length > 0 && <p className="font-bold text-amber-700">比較條件不同，不判定高下：{diff.differs.join("；")}。V{prev!.no} {show(diff.before)}、V{v.no} {show(diff.after)}</p>}
           <table className="w-full max-w-md text-left"><thead><tr className="text-brand-muted"><th>評分模型</th><th>V{prev!.no}</th><th>V{v.no}</th><th>變動</th></tr></thead><tbody>
             {diff.scores.map((s) => { const d = s.before !== null && s.after !== null && !diff.differs.length ? Math.round((s.after - s.before) * 10) / 10 : null; return <tr key={s.model} className="border-t border-brand-border/60"><th scope="row" className="py-1.5">{s.model}</th><td className="font-black">{s.before ?? ""}</td><td className="font-black">{s.after ?? ""}</td><td>{d === null ? "" : d > 0 ? `▲ +${d}` : d < 0 ? `▼ ${d}` : "持平"}</td></tr>; })}
           </tbody></table>
+          {diff.post && (
+            <div className="space-y-1 border-t border-brand-border/60 pt-2">
+              <p className="font-black">社群文案（另外評分，不併入劇本）{diff.post.method && `　方法不同：${diff.post.method}，不判定高下`}</p>
+              <table className="w-full max-w-md text-left"><thead><tr className="text-brand-muted"><th>文案模型</th><th>V{prev!.no}</th><th>V{v.no}</th><th>變動</th></tr></thead><tbody>
+                {diff.post.scores.map((z) => { const d = z.before !== null && z.after !== null && !diff.differs.length && !diff.post!.method ? Math.round((z.after - z.before) * 10) / 10 : null; return <tr key={z.model} className="border-t border-brand-border/60"><th scope="row" className="py-1.5">{z.model}</th><td className="font-black">{z.before ?? ""}</td><td className="font-black">{z.after ?? ""}</td><td>{d === null ? "" : d > 0 ? `▲ +${d}` : d < 0 ? `▼ ${d}` : "持平"}</td></tr>; })}
+              </tbody></table>
+              {diff.post.before !== diff.post.after ? (() => { const pmk = diffSentences(diff.post!.before, diff.post!.after, "copy"); return <div className="grid md:grid-cols-2 gap-3"><div className="space-y-1"><p className="font-black">貼文 V{prev!.no}</p>{diff.post!.before ? <Marked text={diff.post!.before} hit={pmk.removed} video={false} /> : <p className="text-brand-muted">尚未提供</p>}</div><div className="space-y-1"><p className="font-black">貼文 V{v.no}</p>{diff.post!.after ? <Marked text={diff.post!.after} hit={pmk.added} video={false} ins /> : <p className="text-brand-muted">尚未提供</p>}</div></div>; })() : <p className="text-brand-muted">貼文文字沒有修改。</p>}
+            </div>
+          )}
           {diff.pending && <p className="text-brand-muted">ChatGPT 評分：V{prev!.no} 有，V{v.no} 待評估（還沒匯入新的評分）。</p>}
           {marks && diff.texts.before !== diff.texts.after && (
             <div className="grid md:grid-cols-2 gap-3">
@@ -300,6 +355,10 @@ export default function MarketReport({ id, notice, home, onBack, onChanged, onRe
             {!roastMode && <p>{x.strict ? <>另外用 {x.strict.n} 位嚴格型受眾計算：<b className="text-lg font-black">{show(x.strict.score)}</b>{x.strict.score !== null && " 分"}</> : r.method === "ai_group" ? "這份是 ChatGPT 的回答，沒有另外的嚴格型受眾分數；可在上方切換到規則模擬查看。" : "資料不足，未評估。"}</p>}
             <details open={roastMode || expand}><summary className="cursor-pointer font-bold min-h-[36px]">逐題審查（{x.roast.length} 題）</summary><div className="space-y-3 pt-2">{x.roast.length ? x.roast.map((y) => <div key={y.q} className="border-b border-brand-border/60 pb-2 last:border-0"><p className="font-black">{y.q}</p><p>{y.a}</p><p className="text-emerald-700">改法：{y.fix}</p></div>) : <p className="text-brand-muted">資料不足，未評估。</p>}</div></details>
           </section>
+          {po && <Fold title={`社群文案評分（${pm}，只讀貼文，另外計算）`} open={expand}>
+            {po.x.dims.map((d, n) => <div key={d.key}><Bar label={d.label} value={d.score} sub={`權重 ${modelsOf("copy")[0].weights[n]}%`} />{d.good.length > 0 && <p className="text-emerald-700 mt-1">✓ {d.good.join("；")}</p>}{d.bad.map((b) => <p key={b.text} className="text-orange-700 mt-0.5">△ {b.text}{b.fix && `　→ ${b.fix}`}</p>)}</div>)}
+            <p className="text-brand-muted">互動引導只在貼文這裡評，劇本那邊不看。{Object.entries(po.x.scores).map(([m, n]) => `${m} ${n ?? "未評估"}`).join("、")}。</p>
+          </Fold>}
           <Fold title="詳細評分" open={expand}>
             {isVideo && models.length > 1 && <div role="group" aria-label="規則版本" className="flex flex-wrap gap-2">{models.map((m) => <button key={m.id} type="button" aria-pressed={mid === m.id} onClick={() => setModel(m.id)} className={`${btn} ${mid === m.id ? "!bg-brand-dark !text-white" : ""}`}>{m.id} {show(x.scores[m.id])}</button>)}</div>}
             {isVideo && x.best && <p>最大優勢：{x.best}</p>}
@@ -318,7 +377,7 @@ export default function MarketReport({ id, notice, home, onBack, onChanged, onRe
           <Fold title="模擬留言（系統生成，不是真實顧客留言）">{x.comments.length ? <ul className="space-y-2">{x.comments.map((c, n) => <li key={n} className="rounded-xl bg-gray-50 border border-gray-200 p-3"><span className="text-[11px] text-brand-muted">【{r.method === "ai_group" ? "AI 生成" : "規則生成"}】{c.who}</span><span className="block">{c.text}</span></li>)}</ul> : <p className="text-brand-muted">沒有資料。</p>}</Fold>
           <Fold title="改善建議">{x.fixes.length ? <ol className="list-decimal pl-5">{x.fixes.map((f) => <li key={f}>{f}</li>)}</ol> : <p className="text-brand-muted">沒有抓到需要改的項目。</p>}</Fold>
           {r.compare && <Fold title="版本比較" open>{isVideo && <><Facts cols={v.input.variants.map((y, n) => ({ name: y.label, v, k: n }))} /><p>哪一版實際發布尚未記錄：A／B 成效無法分版歸屬。要看成效，請把實際發布的那一版另存成單一市調再關聯影片（最好在發布前做，才算發布前預測）。</p>{split}<button type="button" className={btn} onClick={onVerify}>到成效驗證</button></>}<div className="overflow-x-auto"><table className={`w-full ${r.variants.length > 2 ? "min-w-[360px]" : ""}`}><thead><tr className="text-left text-brand-muted"><th>項目</th>{r.variants.map((y) => <th key={y.label} className="text-right pl-2">{y.label}</th>)}</tr></thead><tbody><tr className="font-black border-t border-brand-border/60"><td className="py-1.5">總分（{r.model}）</td>{r.variants.map((y) => <td key={y.label} className="text-right pl-2">{show(y.scores[r.model])}</td>)}</tr>{r.compare.diffs.map((d) => <tr key={d.label} className="border-t border-brand-border/60"><td className="py-1.5">{d.label}</td>{d.values.map((n, q) => <td key={q} className="text-right pl-2">{show(n)}</td>)}</tr>)}</tbody></table></div>{([["勝出原因", r.compare.why], ["落敗原因", r.compare.lose], ["其他版本可保留的優點", r.compare.keep]] as const).map(([t, a]) => a.length > 0 && <div key={t}><p className="font-black">{t}</p><ul className="list-disc pl-5">{a.map((y) => <li key={y}>{y}</li>)}</ul></div>)}{r.groups && <p className="text-brand-muted">隨機分組：{Object.entries(r.groups).map(([g, ids]) => `${g} ${ids.length} 人`).join("、")}（名單已保存）</p>}</Fold>}
-          <Fold title="分析方法及限制"><ul className="list-disc pl-5">{r.limits.map((l) => <li key={l}>{l}</li>)}<li>人物資料版本：{r.persona}；評分模型：{r.model}；分析時間：{tw(r.at)}</li></ul></Fold>
+          <Fold title="分析方法及限制"><ul className="list-disc pl-5">{r.limits.map((l) => <li key={l}>{l}</li>)}<li>人物資料版本：{r.persona}；評分模型：{r.model}；分析時間：{tw(r.at)}</li><li>{r.sample ? `抽樣：${SAMPLING_LABEL[r.sample.mode]}；原庫 ${r.sample.base} 位、擴充 ${r.sample.extra} 位；種子 ${r.sample.seed ?? "不適用"}；生成器 ${r.sample.gen || "不適用"}；抽樣識別碼 ${r.sample.id}；毒舌審查與主樣本重疊 ${r.sample.overlap} 位` : "抽樣方式、種子、識別碼：未知（舊紀錄沒有記）"}</li><li>{DISCLAIMER}</li></ul></Fold>
           <Fold title="原始內容">{v.input.variants.map((y) => <div key={y.label} className="space-y-2"><p className="font-black">{y.label}{y.price ? `　NT$${y.price.toLocaleString()}` : ""}</p>{y.text && <p className="whitespace-pre-wrap break-words">{y.text}</p>}<div className="flex flex-wrap gap-2">{y.files.map((f) => <PrivateMedia key={f.path} file={f} className={f.kind === "video" ? "w-40 h-28" : undefined} />)}</div></div>)}<p className="text-brand-muted">{MODE_LABEL[v.input.mode]}</p></Fold>
         </div>
       )}
