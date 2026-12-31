@@ -330,7 +330,7 @@ export default function Home() {
                   </div>
                   <div>
                     <h4 className="text-base font-bold text-brand-dark">可加購紀念禮品套組</h4>
-                    <p className="text-sm text-brand-muted leading-relaxed font-medium">可加購玻璃罩與禮盒包裝，送出的不只是公仔，而是一份完整的紀念禮。</p>
+                    <p className="text-sm text-brand-muted leading-relaxed font-medium">公仔已含玻璃罩，還可加購禮盒包裝，送出的不只是公仔，而是一份完整的紀念禮。</p>
                   </div>
                 </div>
                 <div className="flex gap-4">

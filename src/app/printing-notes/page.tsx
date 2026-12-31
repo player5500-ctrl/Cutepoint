@@ -60,17 +60,13 @@ const orderNotes = [
   "建模完成後可免費修改1次，再次修改將酌收費用。",
   "模型確認後，不得因主觀喜好因素取消訂單。",
   "若發生出貨前損壞、重大色差或與確認模型明顯不符，將協助重製。",
-  "建議搭配玻璃罩收藏，可提升保護性與展示效果。",
+  "Q版公仔售價已含玻璃罩，建議罩上收藏，可提升保護性與展示效果。",
 ];
 
-// ====== 價目表（依 2026-11-02 最新「3D 模型價目表」圖對齊；與 calculator/page.tsx 的 sizePricing 一致）======
+// ====== 價目表（依 2026-12-30「3D 模型價目表」V5 對齊，公仔售價已含玻璃罩；與 calculator/page.tsx 的 sizePricing 一致）======
 const figurePrices = [
-  ["7cm", 1699], ["8cm", 1999], ["9cm", 2499], ["10cm", 2999], ["11cm", 3499],
-  ["12cm", 3999], ["13cm", 4499], ["14cm", 4999], ["15cm", 5499],
-] as const;
-
-const reliefPhotoPrices = [
-  ["3×4吋", 999], ["4×6吋", 1499], ["5×7吋", 1999], ["6×8吋", 2699], ["8×10吋", 4499],
+  ["7cm", 2299], ["8cm", 2599], ["9cm", 3099], ["10cm", 3599], ["11cm", 4099],
+  ["12cm", 4599], ["13cm", 5099], ["14cm", 5599], ["15cm", 6099],
 ] as const;
 
 const otherProducts = [
@@ -82,8 +78,7 @@ const otherProducts = [
 ];
 
 const addonServices = [
-  ["玻璃罩（小）", 300], ["玻璃罩（大）", 600], ["質感相框（小）", 100],
-  ["質感相框（大）", 150], ["禮盒", 500], ["加急製作", 300],
+  ["質感相框（小）", 100], ["質感相框（大）", 150], ["禮盒", 500], ["加急製作", 300],
 ] as const;
 
 const nt = (n: number) => `NT$${n.toLocaleString("zh-TW")}`;
@@ -124,7 +119,7 @@ export default function PrintingNotesPage() {
           </div>
 
           <div className="bg-white rounded-2xl border border-brand-border/60 p-5 sm:p-6 shadow-sm">
-            <h3 className="text-base font-black text-brand-dark mb-4">Q版人物・寵物 3D 公仔</h3>
+            <h3 className="text-base font-black text-brand-dark mb-4">Q版人物・寵物 3D 公仔（含玻璃罩）</h3>
             <div className="overflow-x-auto">
               <table className="w-full text-center text-xs sm:text-sm">
                 <thead>
@@ -156,18 +151,6 @@ export default function PrintingNotesPage() {
             <p className="mt-3 text-[11px] sm:text-xs text-brand-muted font-medium leading-relaxed">
               尺寸為最大邊長計算，包含底座與附加物｜附加物 NT$200–500 不等｜任何問題都可以隨時與我們聯繫！
             </p>
-          </div>
-
-          <div className="bg-white rounded-2xl border border-brand-border/60 p-5 sm:p-6 shadow-sm">
-            <h3 className="text-base font-black text-brand-dark mb-4">立體浮雕相片</h3>
-            <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
-              {reliefPhotoPrices.map(([size, price]) => (
-                <div key={size} className="rounded-xl bg-brand-cream/40 px-3 py-3 text-center">
-                  <div className="text-xs sm:text-sm font-bold text-brand-dark">{size}</div>
-                  <div className="text-sm sm:text-base font-black text-brand-orange">{nt(price)}</div>
-                </div>
-              ))}
-            </div>
           </div>
 
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">

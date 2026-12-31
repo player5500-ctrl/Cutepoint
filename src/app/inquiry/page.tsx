@@ -121,7 +121,7 @@ function InquiryFormContent() {
     needModeling ? "含基本 3D 建模" : "自備 3D 檔",
     needRetouching ? "需要 3D 修圖" : "",
     isUrgent ? "急件加速" : "",
-    needGlassCase ? "加購玻璃罩" : "",
+    needGlassCase ? "含玻璃罩" : "",
     needFrameLarge ? "加購質感相框(大)" : "",
     needFrameSmall ? "加購質感相框(小)" : "",
     needPackaging ? "加購包裝" : "",

@@ -1,6 +1,22 @@
 # handoff｜Cutepoint 官網
 
-## Current Task
+## Current Task（2026-12-30）：官網價格對齊「3D模型價目表」V5
+- **Status**（12/31）：程式已改好、檢查通過；使用者已核准 commit＋push main，但 Cowork 環境擋 git push，**待使用者在自己的終端機執行**；正式站未更新
+- **Completed**：公仔 7–15cm 每檔 +600（7cm 2,299 … 15cm 6,099），改標「含玻璃罩」；估價器與印製須知移除玻璃罩（小 300／大 600）加購；首頁、估價器、委託須知文案同步；估價器帶到詢價單的公仔一律為「含玻璃罩」
+- **未變動（與 V5 相同）**：其他產品、質感相框、禮盒、加急
+- **Key Decision / Reason**：售價已含玻璃罩，保留加購會重複計價，故移除
+- **Modified Files**：`src/app/calculator/page.tsx`、`src/app/printing-notes/page.tsx`、`src/app/inquiry/page.tsx`、`src/app/page.tsx`
+- **Validation**：`tsc --noEmit`、`eslint`、`next build` PASS；9 檔價格與 V5 逐一比對一致；本機啟動後 /、/printing-notes、/calculator、/inquiry 皆 200 且無「立體浮雕相片」。**未執行**：瀏覽器實際點選、正式站驗收
+- **立體浮雕相片**：使用者 2026-12-31 決定下架；已從印製須知與估價器移除（產品類型、吋數尺寸、專用判斷）
+- **Current Problems**：直接開 /inquiry 填單（不經估價器）時，通知信仍會顯示「玻璃罩：否」（既有預設值，未改）
+- **Next Step**：使用者 commit 4 檔＋handoff.md → `git push origin HEAD:main` → 等 Vercel 部署 → 驗收 /printing-notes、/calculator
+- **Pitfalls**：Cowork 不能 git push，要從使用者的終端機推；價格有兩份（calculator 的 sizePricing、printing-notes 的 figurePrices），要一起改；電腦端 Cowork 磁碟已滿，建置改用 /tmp
+- **Git**：branch `feature/ga-analytics-v2`，基準 `b99cfe2`（與本機記錄的 origin/main 相同）
+
+---
+# 前一任務（以下為 12/29 紀錄，未重新查證）
+
+## Task
 解決 `/admin/analytics`「數據檢查」的提醒（2026-12-29）。
 
 ## Status

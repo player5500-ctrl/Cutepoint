@@ -8,26 +8,20 @@ import QChan from "@/components/QChan";
 import { safeTrackEvent } from "@/lib/analytics";
 import { LINE_URL } from "@/lib/site";
 
-// ====== 定價資料（依 2026-11-13 最新「3D 模型價目表」核對，官網 calculator）======
-// 官網「Q版人物・寵物 3D 公仔」單一價目表，7~15cm 每 1cm 一檔、單一定價（非區間）。
+// ====== 定價資料（依 2026-12-30「3D 模型價目表」V5 核對，官網 calculator）======
+// 官網「Q版人物・寵物 3D 公仔」單一價目表，7~15cm 每 1cm 一檔、單一定價（非區間），售價已含玻璃罩。
 // low/high 暫時維持相同值（= 官網定價），只是沿用既有 {low,high} 型別以降低改動範圍；
 // ponytail: 若之後需要恢復「區間報價」，只要讓 low < high 即可，畫面已支援兩種顯示。
 const sizePricing: Record<string, { low: number; high: number; tag: string }> = {
-  "7cm": { low: 1699, high: 1699, tag: "入門款" },
-  "8cm": { low: 1999, high: 1999, tag: "基本款" },
-  "9cm": { low: 2499, high: 2499, tag: "主力款" },
-  "10cm": { low: 2999, high: 2999, tag: "禮品款" },
-  "11cm": { low: 3499, high: 3499, tag: "質感款" },
-  "12cm": { low: 3999, high: 3999, tag: "珍藏款" },
-  "13cm": { low: 4499, high: 4499, tag: "典藏款" },
-  "14cm": { low: 4999, high: 4999, tag: "頂級款" },
-  "15cm": { low: 5499, high: 5499, tag: "旗艦款" },
-  // 立體浮雕相片（2026-11-13 依價目表圖新增；以吋為單位、單一定價）
-  "3×4吋": { low: 999, high: 999, tag: "" },
-  "4×6吋": { low: 1499, high: 1499, tag: "" },
-  "5×7吋": { low: 1999, high: 1999, tag: "" },
-  "6×8吋": { low: 2699, high: 2699, tag: "" },
-  "8×10吋": { low: 4499, high: 4499, tag: "" },
+  "7cm": { low: 2299, high: 2299, tag: "入門款" },
+  "8cm": { low: 2599, high: 2599, tag: "基本款" },
+  "9cm": { low: 3099, high: 3099, tag: "主力款" },
+  "10cm": { low: 3599, high: 3599, tag: "禮品款" },
+  "11cm": { low: 4099, high: 4099, tag: "質感款" },
+  "12cm": { low: 4599, high: 4599, tag: "珍藏款" },
+  "13cm": { low: 5099, high: 5099, tag: "典藏款" },
+  "14cm": { low: 5599, high: 5599, tag: "頂級款" },
+  "15cm": { low: 6099, high: 6099, tag: "旗艦款" },
 };
 
 // 尺寸級距：0=小(7-9cm) 1=中(10-12cm) 2=大(13-15cm)——沿用既有 3 級距精神，改對應新尺寸表
@@ -35,10 +29,8 @@ const sizeTier = (size: string) =>
   size === "7cm" || size === "8cm" || size === "9cm" ? 0 : size === "10cm" || size === "11cm" || size === "12cm" ? 1 : 2;
 
 // 表11：加價項目
-// 2026-08-26 對齊最新價目表圖：玻璃罩改為使用者自選小/大（與公仔尺寸無關）；
+// 2026-12-30 對齊價目表 V5：公仔售價已含玻璃罩，移除玻璃罩（小/大）加購，避免重複計價；
 // 禮盒改為固定金額、不再限定旗艦尺寸；新增相框展示套組／磁鐵貼／寵物名牌。
-const glassSmallFee = 300; // 玻璃罩（小）
-const glassLargeFee = 600; // 玻璃罩（大）
 const giftBoxFee = 500; // 禮盒包裝（固定，不再限定最大尺寸）
 const frameLargeFee = 150; // 質感相框（大）12×12cm，固定加價
 const frameSmallFee = 100; // 質感相框（小）8×10.5cm，固定加價
@@ -56,13 +48,10 @@ const sceneFees: [number, number][] = [
 
 // 2026-08-28 Vanny 拍板：產品類型只留「Q版公仔（寵物/人像）」統一價格；
 // 大量列印服務（自備檔代印）改為另外洽談，不在試算器內。
-// 2026-11-13 Vanny 拍板：新增第二個產品類型「立體浮雕相片」，選了之後尺寸換成吋數五檔。
-const RELIEF_TYPE = "立體浮雕相片";
+// 2026-12-31 拍板：「立體浮雕相片」下架，移除該產品類型與其尺寸。
 const figureSizes = ["7cm", "8cm", "9cm", "10cm", "11cm", "12cm", "13cm", "14cm", "15cm"];
-const reliefSizes = ["3×4吋", "4×6吋", "5×7吋", "6×8吋", "8×10吋"];
 const productTypes = [
   { name: "Q版公仔（寵物/人像）", factor: 1.0, defaultOwnFile: false, sizes: figureSizes, defaultSize: "10cm" },
-  { name: RELIEF_TYPE, factor: 1.0, defaultOwnFile: false, sizes: reliefSizes, defaultSize: "4×6吋" },
 ];
 
 const quantities = ["1 件", "2–5 件", "6–20 件", "20 件以上"];
@@ -83,8 +72,6 @@ function CalculatorContent() {
   const [hasOwnFile, setHasOwnFile] = useState(false); // 自備 3D 檔
   const [complexity, setComplexity] = useState("一般");
   const [isUrgent, setIsUrgent] = useState(false);
-  const [needGlassSmall, setNeedGlassSmall] = useState(false); // 玻璃罩（小）
-  const [needGlassLarge, setNeedGlassLarge] = useState(false); // 玻璃罩（大）
   const [needGiftBox, setNeedGiftBox] = useState(false); // 禮盒包裝
   const [needFrameLarge, setNeedFrameLarge] = useState(false); // 質感相框（大）
   const [needFrameSmall, setNeedFrameSmall] = useState(false); // 質感相框（小）
@@ -104,7 +91,7 @@ function CalculatorContent() {
         /* eslint-disable react-hooks/set-state-in-effect */
         setProductType(matched.name);
         setHasOwnFile(matched.defaultOwnFile);
-        setSize(matched.defaultSize); // 尺寸清單隨產品類型切換（cm／吋）
+        setSize(matched.defaultSize); // 尺寸清單隨產品類型切換
         /* eslint-enable react-hooks/set-state-in-effect */
       }
     }
@@ -123,18 +110,9 @@ function CalculatorContent() {
       setHasOwnFile(matched.defaultOwnFile);
       // 尺寸清單隨類型切換：目前尺寸不在新清單內就換成該類型預設尺寸
       if (!matched.sizes.includes(size)) setSize(matched.defaultSize);
-      if (matched.name === RELIEF_TYPE) {
-        // 浮雕相片不適用：複雜度／場景配件、玻璃罩、相框展示套組（含公仔）→ 一併清除，避免殘留計價
-        setComplexity("一般");
-        setNeedGlassSmall(false);
-        setNeedGlassLarge(false);
-        setNeedFrameSetSmall(false);
-        setNeedFrameSetLarge(false);
-      }
     }
   };
 
-  const isRelief = productType === RELIEF_TYPE;
   const sizes = (productTypes.find((t) => t.name === productType) || productTypes[0]).sizes;
   const isBulkProject = quantity === "20 件以上"; // 大量訂單採專案另估
 
@@ -156,14 +134,6 @@ function CalculatorContent() {
     }
 
     // 4. 加購項目（表11，每件）
-    if (needGlassSmall) {
-      unitLow += glassSmallFee;
-      unitHigh += glassSmallFee;
-    }
-    if (needGlassLarge) {
-      unitLow += glassLargeFee;
-      unitHigh += glassLargeFee;
-    }
     if (needGiftBox) {
       unitLow += giftBoxFee;
       unitHigh += giftBoxFee;
@@ -255,8 +225,6 @@ function CalculatorContent() {
     complexity,
     hasOwnFile,
     isUrgent,
-    needGlassSmall,
-    needGlassLarge,
     needGiftBox,
     needFrameLarge,
     needFrameSmall,
@@ -311,8 +279,6 @@ function CalculatorContent() {
     trackCalculateOnce("line_cta");
     safeTrackEvent("click_line", { cta_source: "calculator", page_path: "/calculator" });
     const addons = [
-      needGlassSmall && "玻璃罩(小)",
-      needGlassLarge && "玻璃罩(大)",
       needGiftBox && "禮盒",
       needFrameLarge && "質感相框(大)",
       needFrameSmall && "質感相框(小)",
@@ -324,7 +290,7 @@ function CalculatorContent() {
     ].filter(Boolean).join("、");
     const summary = isBulkProject
       ? `Hi Q醬！我想詢問大量訂單：${productType}，尺寸 ${size}，數量 ${quantity}，想請你幫我專案報價，謝謝！`
-      : `Hi Q醬！我用萌點3D網站試算好了：\n・產品：${productType}\n・尺寸：${size}\n・數量：${quantity}${isRelief ? "" : `\n・複雜度：${complexity}`}${addons ? `\n・加購：${addons}` : ""}\n・預估：${priceText}，約 ${days} 個工作天\n想進一步詢問，麻煩你囉！`;
+      : `Hi Q醬！我用萌點3D網站試算好了：\n・產品：${productType}\n・尺寸：${size}\n・數量：${quantity}\n・複雜度：${complexity}${addons ? `\n・加購：${addons}` : ""}\n・預估：${priceText}，約 ${days} 個工作天\n想進一步詢問，麻煩你囉！`;
     // 複製可能被瀏覽器拒絕（非 https、權限等）：失敗時改顯示可手動複製的摘要，不假裝成功
     navigator.clipboard
       ?.writeText(summary)
@@ -353,7 +319,7 @@ function CalculatorContent() {
       complexity,
       urgent: isUrgent.toString(),
       pkg: needGiftBox.toString(),
-      glass: (needGlassSmall || needGlassLarge).toString(), // /inquiry 目前只認得單一玻璃罩布林值，暫不區分大小（見對話中的 non-scope 說明）
+      glass: "true", // 公仔售價已含玻璃罩
       frameL: needFrameLarge.toString(),
       frameS: needFrameSmall.toString(),
       frameSetS: needFrameSetSmall.toString(),
@@ -397,9 +363,7 @@ function CalculatorContent() {
             })}
           </div>
           <p className="text-[11px] text-brand-muted/80">
-            {isRelief
-              ? "立體浮雕相片依相片尺寸（吋）計價。"
-              : "寵物與人像統一價格。大量列印／自備檔代印服務請直接洽詢，另外報價。"}
+            寵物與人像統一價格。大量列印／自備檔代印服務請直接洽詢，另外報價。
           </p>
         </div>
 
@@ -409,7 +373,7 @@ function CalculatorContent() {
           <div className="space-y-3">
             <label className="flex items-center gap-2 text-sm font-extrabold text-brand-dark tracking-wider">
               <Image src="/assets/qchan/q_measure.gif" alt="Q醬量尺寸" width={36} height={36} className="rounded-full border border-brand-orange/40 bg-white" />
-              {isRelief ? "2. 選擇相片尺寸 (吋)" : "2. 選擇尺寸 (高/長度)"}
+              2. 選擇尺寸 (高/長度)
             </label>
             <div className="grid grid-cols-3 gap-2">
               {sizes.map((s) => {
@@ -440,7 +404,7 @@ function CalculatorContent() {
               {sizePricing[size].low === sizePricing[size].high
                 ? sizePricing[size].low.toLocaleString()
                 : `${sizePricing[size].low.toLocaleString()}–${sizePricing[size].high.toLocaleString()}`}
-              {isRelief ? "" : "（已含照片轉 Q 版建模）"}
+              （已含照片轉 Q 版建模與玻璃罩）
             </p>
             <p className="text-[11px] text-brand-muted/80">更大尺寸另外報價，歡迎直接洽詢</p>
           </div>
@@ -475,8 +439,8 @@ function CalculatorContent() {
           </div>
         </div>
 
-        {/* 4. Modeling source（浮雕相片不適用，隱藏） */}
-        <div className={isRelief ? "hidden" : "space-y-3"}>
+        {/* 4. Modeling source */}
+        <div className="space-y-3">
           <label className="text-sm font-extrabold text-brand-dark tracking-wider flex items-center justify-between">
             <span>4. 建模方式</span>
             <span className="text-[10px] text-brand-orange font-bold bg-brand-peach-light px-2 py-0.5 rounded-full">售價已含基本建模</span>
@@ -507,8 +471,8 @@ function CalculatorContent() {
           </div>
         </div>
 
-        {/* 5. Complexity（浮雕相片不適用，隱藏） */}
-        <div className={isRelief ? "hidden" : "space-y-3"}>
+        {/* 5. Complexity */}
+        <div className="space-y-3">
           <label className="flex items-center gap-2 text-sm font-extrabold text-brand-dark tracking-wider">
             <Image src="/assets/qchan/q_complexity.gif" alt="Q醬檢視複雜度" width={36} height={36} className="rounded-full border border-brand-orange/40 bg-white" />
             5. 模型複雜度
@@ -546,8 +510,6 @@ function CalculatorContent() {
             </label>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               {[
-                { label: "玻璃罩（小）", icon: "🫧", desc: "防塵防碰撞，提升收藏感", on: needGlassSmall, toggle: () => setNeedGlassSmall(!needGlassSmall), fee: glassSmallFee },
-                { label: "玻璃罩（大）", icon: "🫧", desc: "防塵防碰撞，提升收藏感", on: needGlassLarge, toggle: () => setNeedGlassLarge(!needGlassLarge), fee: glassLargeFee },
                 { label: "質感相框（大）", icon: "🖼️", desc: "12×12cm，襯托擺設更有質感", on: needFrameLarge, toggle: () => setNeedFrameLarge(!needFrameLarge), fee: frameLargeFee },
                 { label: "質感相框（小）", icon: "🖼️", desc: "8×10.5cm，桌上小巧收藏", on: needFrameSmall, toggle: () => setNeedFrameSmall(!needFrameSmall), fee: frameSmallFee },
                 { label: "相框展示套組（大）", icon: "🖼️", desc: "模型8×8cm＋相框12×12cm，含模型與相框展示效果", on: needFrameSetLarge, toggle: () => setNeedFrameSetLarge(!needFrameSetLarge), fee: frameSetLargeFee },
@@ -557,8 +519,6 @@ function CalculatorContent() {
                 { label: "音樂盒", icon: "🎵", desc: "6cm，公仔搭配旋轉音樂盒底座", on: needMusicBox, toggle: () => setNeedMusicBox(!needMusicBox), fee: musicBoxFee },
                 { label: "禮盒包裝", icon: "🎁", desc: "禮盒＋保護材，送禮體面", on: needGiftBox, toggle: () => setNeedGiftBox(!needGiftBox), fee: giftBoxFee },
               ]
-                // 浮雕相片不適用：玻璃罩、相框展示套組（含公仔）
-                .filter((item) => !isRelief || !["玻璃罩（小）", "玻璃罩（大）", "相框展示套組（大）", "相框展示套組（小）"].includes(item.label))
                 .map((item) => (
                 <button
                   key={item.label}
@@ -678,24 +638,18 @@ function CalculatorContent() {
                 <span>規格尺寸：</span>
                 <span className="font-bold">{size} | {quantity}</span>
               </div>
-              {isRelief ? null : (
-                <>
-                  <div className="flex justify-between">
-                    <span>建模方式：</span>
-                    <span className="font-bold">{hasOwnFile ? "自備 3D 檔" : "照片轉 Q 版（內含）"}</span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span>複雜度：</span>
-                    <span className="font-bold">{complexity}</span>
-                  </div>
-                </>
-              )}
+              <div className="flex justify-between">
+                <span>建模方式：</span>
+                <span className="font-bold">{hasOwnFile ? "自備 3D 檔" : "照片轉 Q 版（內含）"}</span>
+              </div>
+              <div className="flex justify-between">
+                <span>複雜度：</span>
+                <span className="font-bold">{complexity}</span>
+              </div>
               <div className="flex justify-between">
                 <span>加購：</span>
                 <span className="font-bold">
                   {[
-                    needGlassSmall && "玻璃罩(小)",
-                    needGlassLarge && "玻璃罩(大)",
                     needGiftBox && "禮盒",
                     needFrameLarge && "質感相框(大)",
                     needFrameSmall && "質感相框(小)",
@@ -803,7 +757,7 @@ export default function CalculatorPage() {
         <div className="max-w-3xl mx-auto mb-12">
           <QChan
             image="/assets/qchan/q_calc.gif"
-            text="來試算你的公仔製作預算吧！售價已包含照片轉 Q 版的基本建模；若你已準備好 3D 檔，也可以選擇「自備 3D 檔」，方便 3D處理人員更快確認檔案狀態🐾。想讓禮物更完整，還能加購玻璃罩與禮盒包裝。試算後點擊「前往正式詢價」，資料會自動帶入表單。"
+            text="來試算你的公仔製作預算吧！公仔售價已包含照片轉 Q 版的基本建模與玻璃罩；若你已準備好 3D 檔，也可以選擇「自備 3D 檔」，方便 3D處理人員更快確認檔案狀態🐾。想讓禮物更完整，還能加購禮盒包裝。試算後點擊「前往正式詢價」，資料會自動帶入表單。"
             position="left"
           />
         </div>
