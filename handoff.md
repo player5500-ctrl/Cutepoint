@@ -1,7 +1,7 @@
 # handoff｜Cutepoint 官網
 
 ## Current Task（2026-12-31）：AI 市調室 V1.0
-- **Status**：開發完成、**12/31 已上線**（`a5ef983`；main 目前為 `cb7a048`），正式站唯讀驗收通過
+- **Status**：開發完成、**12/31 已上線**（`a5ef983`；之後的詢價單修正見下一節），正式站唯讀驗收通過
 - **Completed**：後台新增「AI 市調室」分頁（新增市調／歷史紀錄／成效驗證＋右上角設定）；六種模式；1,000 位合成人物；V1.0／V1.1 評分；重測版本；ChatGPT 複製指令與貼回；Excel 匯入（預覽、差異、防重複）；Excel／PDF 匯出；平台影片關聯、預測鎖定、24H／72H／7天驗證
 - **Remaining**：
   1. 第一支作品加入追蹤並配對後，核對驗證頁數字與「24H／72H／7天」分頁一致
@@ -18,7 +18,7 @@
 - **正式站驗收（12/31，只看不存）**：原有 6 個分頁正常；未登入 401；5 筆盲測已建立；可選影片 FB 40／IG 32／YT 1；B01～B05 沒有相符的已發布影片
 - **未執行**：真實影片配對後的快照顯示、真正的盲測 Excel、上線後的 FB／IG／YT 實際同步
 - **Risks**：Vercel Blob 進階操作免費額度 2,000 次／月（12/31 已用 388），每次市調約 4 次；規則與價格接受度的參數是假設值，未經真實數據校正；儲存沒有原子鎖
-- **Next Step**：push 下拉選單修正（`git push origin HEAD:main`）→ 正式站驗收；AI 市調室：B01～B05 發布前先貼劇本重測、再加入成效追蹤（預測第一次加入就鎖定；盲測原始紀錄只有 V1.0）
+- **Next Step**：push 後台類別篩選（`git push origin HEAD:main`）→ /admin 驗收；AI 市調室：B01～B05 發布前先貼劇本重測、再加入成效追蹤（預測第一次加入就鎖定；盲測原始紀錄只有 V1.0）
 - **Pitfalls**：
   - 使用者 Chrome 的 WOT 擴充功能會把預覽網址標成惡意網站，要由使用者自行放行
   - `feature/ai-market-room` 以 `cb7c87c` 為基準建立，不含 inquiry／calculator／handoff 的未 commit 修改；工作資料夾已有同一批檔案，**不要直接 checkout 該分支**，上線後用 `git reset feature/ai-market-room`（不加 --hard）對齊
@@ -36,8 +36,8 @@
 - **Validation**：`tsc --noEmit`、`eslint`、`next build` PASS；9 檔價格與 V5 逐一比對一致；本機啟動後 /、/printing-notes、/calculator、/inquiry 皆 200 且無「立體浮雕相片」。正式站 12/31 用 Chrome 驗收：/printing-notes 與 /calculator 9 檔價格正確、10cm＋禮盒＝4,099、無玻璃罩加購、無立體浮雕相片；首頁文案已更新。**未執行**：正式站實際送出詢價單
 - **立體浮雕相片**：使用者 2026-12-31 決定下架；已從印製須知與估價器移除（產品類型、吋數尺寸、專用判斷）
 - **詢價單玻璃罩**：/inquiry 改為產品類型含「公仔」即「玻璃罩：是」，移除 `glass` 網址參數；`tsc`、`eslint`、`next build` PASS；12/31 本機實測 8 種情境送出內容正確（6 種產品、舊網址 glass=true、估價器帶入），攔截送出、未建立真詢價單。**12/31 已上線**（`cb7a048`），正式站驗收通過（6 種產品、舊網址、估價器帶入；只看畫面，未送單）
-- **詢價單下拉選單**（12/31）：補上估價器的產品類型與 7、9、11、13、14cm；`tsc`、`eslint`、`next build` PASS，本機實測估價器 7～15cm 帶入後「畫面顯示＝實際送出」（攔截送出）。隨本次 commit 上線，**正式站待驗收**
-- **Current Problems**：/admin 詢價管理的類別篩選沒有「Q版公仔（寵物/人像）」，估價器來的詢價單選不到（用「全部類別」看得到；未改）
+- **詢價單下拉選單**（12/31）：補上估價器的產品類型與 7、9、11、13、14cm；`tsc`、`eslint`、`next build` PASS，本機實測估價器 7～15cm 帶入後「畫面顯示＝實際送出」（攔截送出）。**12/31 已上線**（`9573a8e`），正式站以 9cm 驗收通過
+- **後台類別篩選**（12/31）：/admin 補上「Q版公仔（寵物/人像）」；`tsc`、`eslint`、`next build` PASS，本機用假資料實測篩選正確。隨本次 commit 上線，**正式站待驗收**
 - **Next Step**：使用者 commit＋push（inquiry、calculator、handoff.md）→ 驗收 /inquiry；再決定是否補齊下拉選單
 - **Pitfalls**：Cowork 不能 git push，要從使用者的終端機推；價格有兩份（calculator 的 sizePricing、printing-notes 的 figurePrices），要一起改；電腦端 Cowork 磁碟已滿，建置改用 /tmp
 - **Git**：branch `feature/ga-analytics-v2`，`cb7c87c` = origin/main（本次 handoff.md 驗收紀錄尚未 commit）

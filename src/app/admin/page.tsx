@@ -480,6 +480,7 @@ function AdminPanel() {
                 className="flex-1 md:flex-none px-3 py-2 rounded-xl border border-gray-300 bg-white text-xs outline-none"
               >
                 <option value="全部類別">全部類別</option>
+                <option value="Q版公仔（寵物/人像）">Q版公仔（寵物/人像）</option>
                 <option value="Q版人像公仔">Q版人像公仔</option>
                 <option value="寵物公仔">寵物公仔</option>
                 <option value="角色/AI圖轉公仔">角色/AI圖轉公仔</option>
