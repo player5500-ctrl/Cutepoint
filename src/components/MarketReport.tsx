@@ -282,6 +282,8 @@ export default function MarketReport({ id, notice, home, onBack, onChanged, onRe
           {level === "none" && !seed && hasScript && <p className="text-xs font-bold text-amber-700">⚠ 暫無法完整評估：能評估的項目只占權重 {x.coverage}%（需要 {MIN_COVERAGE}%）。上面的分數只代表查得到的部分。</p>}
           {v.input.detected && <p className="text-xs font-bold text-sky-800">{v.input.detected}</p>}
           {r.compare && <p className="rounded-2xl p-3 text-sm font-black bg-gray-100">劇本比較：{r.compare.winner ? `相對較好：${r.compare.winner}` : r.compare.limited ? "差異有限，沒有明確贏家" : "資料不足，無法比較"}<span className="block text-xs font-semibold">{r.compare.note}　發布前請確認實際要發的版本。</span></p>}
+          {r.compare?.lean && <p className="rounded-2xl bg-sky-50 border border-sky-200 p-3 text-sm font-black text-sky-800">初步傾向：{r.compare.lean}<span className="block text-xs font-semibold">分數較高、審查成立的問題也較少；但各版查得到的項目不夠（{r.variants.map((y) => `${y.label} 涵蓋率 ${y.coverage}%`).join("、")}），這不是贏家判定，建議實測。</span></p>}
+          {!!r.compare?.issues?.length && <div className="text-xs font-semibold"><p className="font-black">各版本審查成立的問題</p><ul className="list-disc pl-5">{r.compare.issues.map((y) => <li key={y}>{y}</li>)}</ul></div>}
           <details>
             <summary className="cursor-pointer text-xs font-bold text-brand-muted min-h-[36px]">更多動作</summary>
             <div className="grid grid-cols-2 sm:flex sm:flex-wrap gap-2 pt-2">
@@ -306,6 +308,8 @@ export default function MarketReport({ id, notice, home, onBack, onChanged, onRe
           </div>
         </div>
         {r.compare && <p className={`rounded-2xl p-3 text-sm font-black ${r.compare.winner ? "bg-emerald-50 text-emerald-800" : "bg-gray-100 text-gray-700"}`}>{r.compare.winner ? (["go", "tune", "keep"].includes(r.level) ? `建議版本：${r.compare.winner}` : `相對較好：${r.compare.winner}（整體仍偏低，先改善再投入）`) : r.compare.limited ? "差異有限，沒有明確贏家" : "資料不足，無法比較"}<span className="block text-xs font-semibold mt-0.5">{r.compare.note}</span></p>}
+        {r.compare?.lean && <p className="rounded-2xl bg-sky-50 border border-sky-200 p-3 text-sm font-black text-sky-800">初步傾向：{r.compare.lean}<span className="block text-xs font-semibold">分數較高、審查成立的問題也較少；但各版查得到的項目不夠（{r.variants.map((y) => `${y.label} 涵蓋率 ${y.coverage}%`).join("、")}），這不是贏家判定，建議實測。</span></p>}
+          {!!r.compare?.issues?.length && <div className="text-xs font-semibold"><p className="font-black">各版本審查成立的問題</p><ul className="list-disc pl-5">{r.compare.issues.map((y) => <li key={y}>{y}</li>)}</ul></div>}
         {level === "none" && !seed && <p className="text-xs font-bold text-amber-700">⚠ 暫無法完整評估：能評估的項目只占權重 {x.coverage}%（需要 {MIN_COVERAGE}%）。請補上文字內容{domain === "product" ? "、尺寸、材質與售價" : ""}，或用 ChatGPT 流程補齊。</p>}
         {seed ? <p className="text-sm font-semibold text-brand-muted">這筆只有總分，沒有劇本與各項分數。按「修改後重新測試」貼上劇本，就能得到完整分析。</p> : (
           <dl className="grid sm:grid-cols-3 gap-2 text-sm">

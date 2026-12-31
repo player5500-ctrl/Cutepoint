@@ -340,7 +340,8 @@ export interface CrowdCheck { people: number; unique: number; patterns: number; 
 export interface SampleInfo { mode: "general" | "precise"; match: Match; base: number; extra: number; seed: number | null; gen: string; id: string; overlap: number; total: number; reason: string }
 export class EmptySample extends Error {}
 export interface Check { label: string; ok: boolean | null; note: string }
-export interface Compare { winner: string | null; limited: boolean; note: string; diffs: { label: string; values: (number | null)[] }[]; why: string[]; lose: string[]; keep: string[] }
+export interface Compare { winner: string | null; limited: boolean; note: string; diffs: { label: string; values: (number | null)[] }[]; why: string[]; lose: string[]; keep: string[];
+  /** 資料不足時的初步傾向（不是贏家）與各版審查成立的問題 */ lean?: string | null; issues?: string[] }
 export interface Result {
   id: string; at: string; method: Method; model: string; thresholds: [number, number, number]; persona: string; // 人物資料版本
   segments: string[]; want: number; eligible: number; n: number; short: boolean; groups?: Record<string, string[]>;
@@ -680,7 +681,13 @@ export function compareVariants(vs: VariantResult[], model: string, byRevenue = 
   // 價格市調：不是越便宜越好，比「接受度 × 售價」
   const value = (v: VariantResult) => (byRevenue ? (v.main.accept !== undefined && v.price ? v.main.accept * (v.margin ? v.margin.amount : v.price) : null) : v.scores[model] ?? null);
   const rank = vs.map((v) => ({ v, s: value(v) })).filter((x) => x.s !== null).sort((a, b) => b.s! - a.s!);
-  if (rank.length < vs.length || vs.some((v) => v.coverage < MIN_COVERAGE)) return { winner: null, limited: false, note: "有版本資料不足，無法比較。可以用 ChatGPT 流程補足，或直接實測。", diffs, why: [], lose: [], keep: [] };
+  if (rank.length < vs.length || vs.some((v) => v.coverage < MIN_COVERAGE)) {
+    // 不宣布贏家；只有分數領先、成立的問題也最少時，才給初步傾向
+    const n = (v: VariantResult) => confirmed(v.audit ?? []).length, top = rank[0]?.v;
+    const lean = !byRevenue && rank.length === vs.length && vs.every((v) => v.audit) && rank[0].s! - rank[1].s! >= LIMITED_GAP && vs.every((v) => v === top || n(v) > n(top)) ? top.label : null;
+    const issues = vs.flatMap((v) => confirmed(v.audit ?? []).map((x) => `${v.label}｜${x.claim}（依據：${x.evidence.join("、")}）`));
+    return { lean, issues, ...{ winner: null, limited: false, note: "有版本資料不足，無法比較。可以用 ChatGPT 流程補足，或直接實測。", diffs, why: [], lose: [], keep: [] } };
+  }
   const [a, b] = rank;
   const limited = byRevenue ? a.s! <= 0 || b.s! >= a.s! * 0.95 : a.s! - b.s! < LIMITED_GAP;
   const gap = (x: VariantResult, y: VariantResult) => x.dims.map((d, i) => ({ d, g: (d.score ?? 0) - (y.dims[i].score ?? 0) }));

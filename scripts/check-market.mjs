@@ -708,4 +708,13 @@ await t("舊紀錄不變：沒有審查欄位的結果照樣能讀、能比、�
   assert.ok(d.differs.some((l) => l.startsWith("規則版本")) && !d.better.length && M.fixText(x) === "舊建議" && M.decide(76, 100) === "tune");
   assert.equal(JSON.stringify(old), keep);
 });
+await t("AB 資料不足：不宣布贏家，但列出成立的問題與初步傾向；沒有把握就不傾向", async () => {
+  const a = "JOJO：出售年度目標，全新未拆封！\nJOJO：有人要嗎？我已經囤五年了。", b = "JOJO：大家好，歡迎來到我的頻道，今天要跟大家分享一件事。\nJOJO：就是我在大掃除的時候翻到的五年前寫下的新年願望清單。";
+  const ab = async (x, y) => (await go({ mode: "ab", abKind: "影片劇本", series: "鳥有歪理", variants: [{ label: "A", text: x }, { label: "B", text: y }] })).r.compare;
+  const c = await ab(a, b), d = await ab(b, a);
+  assert.deepEqual([c.winner, c.lean, d.lean], [null, "A", "B"]); // 換順序結論不變
+  assert.ok(c.issues.length && c.issues.every((x) => x.startsWith("B｜") && x.includes("依據")));
+  const e = await ab("JOJO：今天天氣不錯。\nJOJO：我想出門走走。", "JOJO：今天天氣很好。\nJOJO：我想出門走走。");
+  assert.deepEqual([e.winner, e.lean, e.issues], [null, null, []]);
+});
 console.log(`check-market ${n} 項 ${process.exitCode ? "有失敗" : "PASS"}`);
