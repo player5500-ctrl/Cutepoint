@@ -1,9 +1,9 @@
 # handoff｜Cutepoint 官網
 
 ## Current Task（2026-12-31）：AI 市調室清楚化（第一階段）
-- **Status**：`955ef75` 已 push 到 `feature/market-room-clarity`，**Preview 驗收通過（12/31）**；**未合併 main、正式站未部署**
+- **Status**：**Preview 驗收通過（12/31）**；使用者已把 `533f317`（含程式 `955ef75`）推到 origin/main，**正式站部署結果與驗收尚未確認**
 - **Completed**：影片結果頁改「劇本預測｜來源」標題＋劇本／成片／成效三狀態、單一主按鈕與一項優先建議；ChatGPT 匯入要 11 項成片齊全、核對 testKey、沒文字不給劇本分；影片建議用語修正；版本並列；關聯時可選實際發布版本；A/B 影片市調可「把某一版另存成單一市調」再關聯（帶入劇本、影片、系列、受眾，原紀錄不動）；A/B 分數表兩個版本時手機不用橫向捲動
-- **Remaining**：使用者決定是否上線（`git push origin HEAD:main`）→ 正式站唯讀驗收
+- **Remaining**：正式站唯讀驗收（需使用者登入後台）；本機還有 1 個只改 handoff.md 的 commit 未推
 - **Key Decisions / Reasons**：
   - 分數、門檻、舊紀錄不重算（新舊 market.ts 45 組輸入分數相同）；舊紀錄保留原文並標「原版建議文字」
   - `fingerprintText` 改 rules:2，相同內容重測會建立新版本拿到新用語
@@ -17,14 +17,15 @@
   - A/B 版本對應需要新欄位（建議 `track.prediction.variant`）；舊追蹤紀錄沒有值，只能標「無法確認」
   - 已經關聯過的多版本紀錄仍保留，畫面不顯示成效，但「成效驗證」分頁照舊列入
   - 新評分規則另開版本，先用多集盲測資料分受眾、平台、時間窗驗證
-- **Next Step**：使用者同意上線後執行 `git push origin HEAD:main` → 正式站驗收（只看不存，並用真實已發布影片確認 24H／72H 顯示）
+- **Next Step**：正式站驗收（只看不存，並用真實已發布影片確認 24H／72H 顯示）；通過後 `git push origin HEAD:main` 補上 handoff 紀錄
 - **Pitfalls**：
   - 工作資料夾目前停在 `feature/market-room-clarity`，**驗收前不要 `git push origin HEAD:main`**（會直接上正式站）
   - 測試假資料不可給「未滿時間窗」的影片快照，真實同步不會產生
   - 「複製」出來的 A/B 草稿至少要兩版，不能拿來拆成單一版本；要用結果頁的「另存成單一市調」
   - 另存後的新紀錄沒有成片評估（testKey 會不同），要重新匯入；影片發布後才另存，不算發布前預測
+  - 後台沒有刪除功能（只有封存）。Preview 測試資料已於 12/31 由 Vercel 儲存區刪除整個 `market/preview/`（使用者同意）；Preview 下次開啟會自動重建 B01～B05。清的時候只能進到 `market/preview/` 裡面全選，不要在 `market/` 那一層選（旁邊就是正式資料）
   - 本機起 `next start` 要 `setsid` 並重導輸入輸出，否則指令卡住
-- **Git**：`feature/market-room-clarity`，程式 `955ef75`（已 push），基準 `d8e4a32`（origin/main）。Preview 留有 3 筆「預覽測試」B97／B98 紀錄（只在 market/preview/）
+- **Git**：`feature/market-room-clarity`，程式 `955ef75`；origin/main = `533f317`（12/31 使用者推送）
 
 ---
 # 前一任務：AI 市調室 V1.0
