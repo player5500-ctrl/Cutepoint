@@ -12,6 +12,7 @@ import ReelTracker from "@/components/ReelTracker";
 import { Experiments, IssueList, SeriesPanel, UnifiedList, type SetCategory } from "@/components/Unified";
 import { PlatformSwitch, takeYouTubeResult, useYouTube, WorksPanel, YouTubeConnection, youtubeIssues, YouTubeList, YouTubeTracker, type View } from "@/components/YouTube";
 import { emptyReelStore, type ReelStore } from "@/lib/reels";
+import MarketRoom from "@/components/MarketRoom";
 import Leads, { postInfo, unreadPlatforms, useLeads } from "@/components/Leads";
 import { cards, leadWeekly } from "@/lib/leads";
 import { enrich, qualityIssues, smartText, smartWeekly, unify } from "@/lib/unified";
@@ -68,7 +69,7 @@ const eventLabels: { [key: string]: string } = {
   user_engagement: "使用者互動",
 };
 
-const TABS = ["經營總覽", "平台成效", "影片系列分析", "數據檢查與改善", "24H／72H／7天", "社群商機"] as const;
+const TABS = ["經營總覽", "平台成效", "影片系列分析", "數據檢查與改善", "24H／72H／7天", "社群商機", "AI 市調室"] as const;
 
 const STATUS_TEXT: Record<ApiStatus, string> = {
   ok: "正常",
@@ -523,7 +524,7 @@ function AnalyticsPanel() {
           </div>
         </div>
 
-        <div role="tablist" aria-label="分析後台分頁" className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-1 bg-white p-2 rounded-2xl border border-brand-border shadow-sm">
+        <div role="tablist" aria-label="分析後台分頁" className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-1 bg-white p-2 rounded-2xl border border-brand-border shadow-sm">
           {TABS.map((t, i) => (
             <button
               key={t}
@@ -803,6 +804,10 @@ function AnalyticsPanel() {
 
         <div role="tabpanel" hidden={tab !== 5}>
           {tab === 5 && <Leads api={leads} reels={reelList} />}
+        </div>
+
+        <div role="tabpanel" hidden={tab !== 6}>
+          {tab === 6 && <MarketRoom episodes={data?.episodes ?? null} episodePeriod={fmtRange(period.start, period.end)} />}
         </div>
 
         <div role="tabpanel" hidden={tab !== 3} className="space-y-6">

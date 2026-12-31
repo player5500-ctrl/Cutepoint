@@ -22,7 +22,7 @@ export async function readPrivate(pathname: string): Promise<string | null> {
   return fs.existsSync(file) ? fs.readFileSync(file, "utf-8") : null;
 }
 
-export async function writePrivate(pathname: string, body: string, contentType = "application/json") {
+export async function writePrivate(pathname: string, body: string | Buffer, contentType = "application/json") {
   if (token()) {
     const { put } = await import("@vercel/blob");
     await put(pathname, body, { access: "private", token: token(), addRandomSuffix: false, allowOverwrite: true, contentType });
@@ -31,5 +31,25 @@ export async function writePrivate(pathname: string, body: string, contentType =
   if (process.env.VERCEL) throw new Error("尚未設定 PRIVATE_BLOB_READ_WRITE_TOKEN");
   const file = path.join(localDir(), pathname);
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, body, "utf-8");
+  fs.writeFileSync(file, body);
+}
+
+// 二進位檔案（上傳素材）。不存在 → null
+export async function openPrivate(pathname: string): Promise<ReadableStream<Uint8Array> | null> {
+  if (token()) {
+    const { get } = await import("@vercel/blob");
+    return (await get(pathname, { access: "private", token: token(), useCache: false }))?.stream ?? null;
+  }
+  if (process.env.VERCEL) throw new Error("尚未設定 PRIVATE_BLOB_READ_WRITE_TOKEN");
+  const file = path.join(localDir(), pathname);
+  return fs.existsSync(file) ? new Blob([new Uint8Array(fs.readFileSync(file))]).stream() : null;
+}
+
+export async function deletePrivate(pathname: string) {
+  if (token()) {
+    const { del } = await import("@vercel/blob");
+    await del(pathname, { token: token() });
+    return;
+  }
+  if (!process.env.VERCEL) fs.rmSync(path.join(localDir(), pathname), { force: true });
 }

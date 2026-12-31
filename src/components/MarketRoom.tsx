@@ -1,0 +1,398 @@
+"use client";
+
+// AI 市調室：新增市調／歷史紀錄／成效驗證。進階設定收在右上角。
+import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
+import { upload } from "@vercel/blob/client";
+import { getAdminKey } from "@/components/AdminGate";
+import MarketHistory from "@/components/MarketHistory";
+import MarketReport from "@/components/MarketReport";
+import MarketSettings from "@/components/MarketSettings";
+import MarketVerify from "@/components/MarketVerify";
+import { AB_KINDS, domainOf, emptyVariant, episodeFrom, MODES, MODE_LABEL, productType, SERIES, seriesFrom, STAGES, stripTitle, visualKind, type FileRef, type IndexRow, type Input, type Mode, type Project, type Variant } from "@/lib/market";
+import { ACCEPT, DIRECT_MAX, extOf, FILE_TYPES, sizeError } from "@/lib/marketFiles";
+import type { Advice, Video } from "@/lib/marketVerify";
+import { GENERAL, SEGMENTS, suggestSegments } from "@/lib/personas";
+import type { EpisodeRow } from "@/lib/socialAnalytics";
+
+export const box = "bg-white rounded-3xl border border-brand-border shadow-sm min-w-0";
+export const field = "w-full min-h-[44px] rounded-xl border border-gray-300 bg-white px-3 py-2 text-sm font-semibold text-brand-dark focus:border-brand-orange focus:outline-none";
+export const btn = "min-h-[44px] px-4 rounded-xl text-xs font-bold bg-white hover:bg-gray-50 border border-gray-300 text-brand-dark disabled:opacity-50";
+export const primary = "min-h-[48px] px-6 rounded-full text-sm font-extrabold text-white bg-brand-orange hover:bg-brand-orange-hover shadow-sm disabled:opacity-50";
+export const tw = (iso: string) => new Date(iso).toLocaleString("zh-TW", { timeZone: "Asia/Taipei", hour12: false, year: "numeric", month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
+
+const API = "/api/admin/market";
+export async function call(url: string, body?: object) {
+  const res = await fetch(API + url, { method: body ? "POST" : "GET", headers: { "Content-Type": "application/json", "x-admin-key": getAdminKey() }, body: body && JSON.stringify(body), cache: "no-store" });
+  const j = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(j.error || `HTTP ${res.status}`);
+  return j;
+}
+export async function download(url: string, name: string) {
+  const res = await fetch(API + url, { headers: { "x-admin-key": getAdminKey() }, cache: "no-store" });
+  if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || "匯出失敗");
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(await res.blob());
+  a.download = name.replace(/[\\/:*?"<>|]/g, "_");
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+}
+
+export interface Home {
+  rows: IndexRow[]; settings: { thresholds: [number, number, number]; daily: number; monthly: number }; log: { at: string; what: string }[]; advice: Advice[]; costs: { at: string; what: string; usd: number }[];
+  imports: { at: string; name: string; personas: number; pilots: number; diffs: string[] }[];
+  personas: { version: string; source: string; total: number; counts: Record<string, number>; strict: Record<string, number>; diff: string[] };
+  videos: Video[]; platformError: string; dir: string;
+}
+
+/** 私人素材要帶密碼才能讀，所以先抓回來再顯示 */
+export function PrivateMedia({ file, className }: { file: Pick<FileRef, "path" | "name" | "kind">; className?: string }) {
+  const [url, setUrl] = useState("");
+  useEffect(() => {
+    let made = "", gone = false;
+    if (file.kind === "doc") return;
+    fetch(`${API}/files?path=${encodeURIComponent(file.path)}`, { headers: { "x-admin-key": getAdminKey() } })
+      .then((r) => (r.ok ? r.blob() : null)).then((b) => { if (b && !gone) { made = URL.createObjectURL(b); setUrl(made); } }).catch(() => {});
+    return () => { gone = true; if (made) URL.revokeObjectURL(made); };
+  }, [file.path, file.kind]);
+  const c = className ?? "w-20 h-20";
+  if (!url) return <span className={`${c} rounded-xl bg-gray-100 flex items-center justify-center text-xl shrink-0`} aria-hidden>{file.kind === "image" ? "🖼️" : file.kind === "video" ? "🎬" : "📄"}</span>;
+  // eslint-disable-next-line @next/next/no-img-element
+  return file.kind === "image" ? <img src={url} alt={file.name} className={`${c} rounded-xl object-cover border border-brand-border shrink-0`} /> : <video src={url} controls className={`${c} rounded-xl bg-black shrink-0`} aria-label={file.name} />;
+}
+
+const videoSeconds = (f: File) => new Promise<number | null>((done) => {
+  const v = document.createElement("video"), u = URL.createObjectURL(f);
+  const end = (n: number | null) => { URL.revokeObjectURL(u); done(n); };
+  v.preload = "metadata";
+  v.onloadedmetadata = () => end(Number.isFinite(v.duration) ? Math.round(v.duration * 10) / 10 : null);
+  v.onerror = () => end(null);
+  setTimeout(() => end(null), 8000);
+  v.src = u;
+});
+
+export async function sendFile(f: File, dir: string): Promise<FileRef & { text: string }> {
+  const err = sizeError(f.name, f.size);
+  if (err) throw new Error(err);
+  const ext = extOf(f.name), type = FILE_TYPES[ext];
+  const seconds = type.kind === "video" ? await videoSeconds(f) : null;
+  const headers = { "x-admin-key": getAdminKey() };
+  let res: Response;
+  if (f.size <= DIRECT_MAX) res = await fetch(`${API}/files`, { method: "POST", headers: { ...headers, "x-file-name": encodeURIComponent(f.name), "Content-Type": "application/octet-stream" }, body: f });
+  else {
+    const path = `${dir}/files/${crypto.randomUUID()}.${ext}`;
+    await upload(path, f, { access: "private", handleUploadUrl: `${API}/files`, headers, contentType: type.mime }).catch(() => { throw new Error(`「${f.name}」上傳失敗，請再試一次`); });
+    res = await fetch(`${API}/files`, { method: "POST", headers: { ...headers, "Content-Type": "application/json" }, body: JSON.stringify({ verify: path }) });
+  }
+  const j = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(j.error || "上傳失敗");
+  return { path: j.path, name: f.name, kind: j.kind, size: j.size, seconds, note: j.note, text: j.text };
+}
+
+function VariantEditor({ dir, v, set, textLabel, placeholder, price, onError, only }: { dir: string; v: Variant; set: (f: (v: Variant) => Variant) => void; textLabel: string; placeholder: string; price?: boolean; onError: (s: string) => void; only: boolean }) {
+  const pick = useRef<HTMLInputElement>(null);
+  const [busy, setBusy] = useState(false);
+  const [over, setOver] = useState(false);
+  const add = async (files: File[]) => {
+    if (!files.length || busy) return;
+    setBusy(true);
+    onError("");
+    for (const f of files.slice(0, 6 - v.files.length)) {
+      try {
+        const { text, ...ref } = await sendFile(f, dir);
+        set((x) => ({ ...x, files: [...x.files, ref], text: text ? [x.text, text].filter(Boolean).join("\n").slice(0, 8000) : x.text }));
+      } catch (e) { onError((e as Error).message); }
+    }
+    setBusy(false);
+  };
+  return (
+    <div
+      className={`space-y-2 rounded-2xl ${over ? "ring-2 ring-brand-orange" : ""} ${only ? "" : "border border-brand-border p-3"}`}
+      onDragOver={(e) => { e.preventDefault(); setOver(true); }} onDragLeave={() => setOver(false)}
+      onDrop={(e) => { e.preventDefault(); setOver(false); add([...e.dataTransfer.files]); }}
+      onPaste={(e) => { const f = [...e.clipboardData.files]; if (f.length) { e.preventDefault(); add(f.map((x) => (x.name ? x : new File([x], `貼上圖片.${x.type.split("/")[1] || "png"}`, { type: x.type })))); } }}
+    >
+      {!only && <input aria-label="版本名稱" maxLength={30} className={`${field} !min-h-[40px] font-extrabold`} value={v.label} onChange={(e) => set((x) => ({ ...x, label: e.target.value }))} />}
+      {price && <label className="block text-xs font-bold text-brand-muted">售價（NT$）<input type="number" inputMode="numeric" min={1} className={field} value={v.price ?? ""} onChange={(e) => set((x) => ({ ...x, price: e.target.value === "" ? null : Number(e.target.value) }))} /></label>}
+      <>
+          <label className="block text-xs font-bold text-brand-muted">{textLabel}
+            <textarea rows={only ? 6 : 4} maxLength={8000} placeholder={placeholder} className={`${field} mt-1`} value={v.text} onChange={(e) => set((x) => ({ ...x, text: e.target.value }))} />
+          </label>
+          <div className="flex flex-wrap items-center gap-2">
+            <button type="button" className={btn} disabled={busy || v.files.length >= 6} onClick={() => pick.current?.click()}>{busy ? "上傳中…" : "＋ 上傳檔案"}</button>
+            <span className="text-[11px] font-semibold text-brand-muted">可拖曳或直接貼上圖片。圖片、影片、TXT、PDF、CSV、Excel</span>
+            <input ref={pick} type="file" multiple accept={ACCEPT} className="hidden" aria-label="選擇檔案" onChange={(e) => { add([...(e.target.files ?? [])]); e.target.value = ""; }} />
+          </div>
+          {v.files.map((f) => (
+            <div key={f.path} className="flex items-center gap-3 rounded-xl bg-gray-50 border border-gray-200 p-2">
+              <PrivateMedia file={f} className={f.kind === "video" ? "w-28 h-20" : "w-16 h-16"} />
+              <div className="min-w-0 flex-1 text-xs font-semibold">
+                <p className="font-bold text-brand-dark truncate">{f.name}</p>
+                <p className="text-brand-muted">{(f.size / 1024 / 1024).toFixed(2)} MB{f.kind === "video" ? `｜片長 ${f.seconds ? `${f.seconds} 秒` : "無法讀取"}` : ""}</p>
+                {f.note && <p className="text-amber-700">{f.note}</p>}
+              </div>
+              <button type="button" className={btn} onClick={() => set((x) => ({ ...x, files: x.files.filter((y) => y.path !== f.path) }))}>移除</button>
+            </div>
+          ))}
+      </>
+    </div>
+  );
+}
+
+const blankInput = (mode: Mode): Input => ({
+  mode, name: "", series: "", episode: "", abKind: AB_KINDS[0][0], roastKind: "video", productName: "", size: "", material: "", leadTime: "", cost: null, seconds: null,
+  variants: mode === "ab" ? [emptyVariant("版本 A"), emptyVariant("版本 B")] : mode === "price" ? [emptyVariant("價格 1"), emptyVariant("價格 2")] : [emptyVariant(MODE_LABEL[mode])], plan: "quick", segments: [GENERAL], auto: true, split: false,
+});
+export type Draft = { input: Input; parent?: { id: string; next: number } };
+
+function NewSurvey({ home, draft, setDraft, onDone }: { home: Home; draft: Draft | null; setDraft: Dispatch<SetStateAction<Draft | null>>; onDone: (id: string, note: string) => void }) {
+  const [stage, setStage] = useState(-1);
+  const [error, setError] = useState("");
+  const [named, setNamed] = useState(!!draft?.input.name);
+  const running = useRef(false);
+  const request = useRef({ id: "", body: "" });
+  const i = draft?.input;
+  const set = (patch: Partial<Input>) => setDraft((d) => d && { ...d, input: { ...d.input, ...patch } });
+
+  if (!i) {
+    return (
+      <div className="grid grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4">
+        {MODES.map(([key, label, sub, icon], n) => (
+          <button key={key} type="button" onClick={() => { setNamed(false); setDraft({ input: blankInput(key) }); }} className={`${box} p-4 sm:p-6 text-left hover:border-brand-orange focus:outline-2 focus:outline-brand-orange transition-colors`}>
+            <span className="flex items-center justify-between"><span className="text-3xl" aria-hidden>{icon}</span><span className="text-xs font-black text-brand-orange">0{n + 1}</span></span>
+            <span className="block mt-3 text-base sm:text-lg font-black text-brand-dark">{label}</span>
+            <span className="block mt-1 text-xs font-semibold text-brand-muted">{sub}</span>
+          </button>
+        ))}
+      </div>
+    );
+  }
+
+  const domain = domainOf(i);
+  const all = `${i.name} ${i.productName} ${i.variants.map((v) => `${v.text} ${v.files.map((f) => f.name).join(" ")}`).join(" ")}`;
+  const series = i.series || seriesFrom(all), episode = i.episode || episodeFrom(all);
+  const segments = i.auto ? suggestSegments(all, domain) : i.segments;
+  const first = (i.productName || stripTitle(i.variants[0].text).split("\n").find((x) => x.trim()) || i.variants[0].files[0]?.name || "").trim().slice(0, 20);
+  const autoName = [MODE_LABEL[i.mode].replace("市調", ""), series, episode, first].filter(Boolean).join(" ").slice(0, 60);
+  const name = named ? i.name : autoName;
+  const isPrice = i.mode === "price", abPrice = i.mode === "ab" && i.abKind === "商品價格";
+  const needProduct = i.mode === "product" || isPrice || domain === "product";
+  // 上傳是非同步的：以最新草稿更新，避免蓋掉上傳期間輸入的文字
+  const setV = (n: number) => (f: (v: Variant) => Variant) => setDraft((d) => d && { ...d, input: { ...d.input, variants: d.input.variants.map((v, k) => (k === n ? f(v) : v)) } });
+  const list = i.variants;
+
+  const start = async () => {
+    if (running.current) return; // 連點只送一次；伺服器另外用內容指紋擋重複
+    running.current = true;
+    setError("");
+    setStage(0);
+    // 價格市調：說明與圖片共用第一組
+    const variants = isPrice ? list.map((v) => ({ ...v, label: `NT$${(v.price ?? 0).toLocaleString()}`, text: list[0].text, files: list[0].files })) : abPrice ? list.map((v) => ({ ...v, text: list[0].text, files: list[0].files })) : list;
+    // 同樣內容重試沿用同一個編號，內容改過才換新編號
+    const input = { ...i, name, series, episode, segments, variants }, body = JSON.stringify(input);
+    if (request.current.body !== body) request.current = { id: crypto.randomUUID(), body };
+    try {
+      const res = await fetch(API, { method: "POST", headers: { "Content-Type": "application/json", "x-admin-key": getAdminKey() }, body: JSON.stringify({ action: "analyze", requestId: request.current.id, parentId: draft!.parent?.id, input }) });
+      if (!res.ok || !res.body) throw new Error((await res.json().catch(() => ({}))).error || `HTTP ${res.status}`);
+      const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+      let buf = "", done: { id: string; reused?: boolean } | null = null;
+      for (;;) {
+        const { value, done: end } = await reader.read();
+        buf += value ?? "";
+        const lines = buf.split("\n");
+        buf = lines.pop() ?? "";
+        for (const l of lines.filter(Boolean)) {
+          const m = JSON.parse(l);
+          if (m.error) throw new Error(m.error);
+          if (m.stage) setStage(STAGES.indexOf(m.stage) + 1);
+          if (m.done) done = m;
+        }
+        if (end) break;
+      }
+      if (!done) throw new Error("連線中斷，請再按一次（不會重複建立）");
+      request.current = { id: "", body: "" };
+      onDone(done.id, done.reused ? "內容與條件完全相同，直接開啟既有結果，沒有重複分析。" : "");
+    } catch (e) { setError((e as Error).message); setStage(-1); }
+    running.current = false;
+  };
+
+  const TEXT: Record<string, [string, string]> = {
+    video: ["劇本、對白或逐字稿", "例：\nJOJO：退一步海闊天空？\n結果同事把我的飯吃掉了！"], product: ["商品說明", "例：用你家毛孩的照片客製，附玻璃罩，完成前提供確認圖"], copy: [i.mode === "ab" && i.abKind === "短影音標題" ? "標題" : "文案內容", "直接貼上要發布的文字"],
+  };
+  const [textLabel, placeholder] = TEXT[domain];
+  const busy = stage >= 0;
+
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h3 className="text-base font-black text-brand-dark">{MODES.find((m) => m[0] === i.mode)![3]} {MODE_LABEL[i.mode]}{draft!.parent ? `｜修改後重新測試（將建立 V${draft!.parent.next}，原本版本保留）` : ""}</h3>
+        <button type="button" className={btn} disabled={busy} onClick={() => { setDraft(null); }}>← 換一種市調</button>
+      </div>
+
+      <fieldset disabled={busy} className={`${box} p-4 sm:p-6 space-y-4`}>
+        {!draft!.parent && (
+          <details>
+            <summary className="cursor-pointer text-xs font-bold text-brand-muted">從既有影片或市調帶入（選填）</summary>
+            <div className="grid sm:grid-cols-2 gap-3 pt-3">
+              {domain !== "product" && (
+                <label className="text-xs font-bold text-brand-muted">既有影片
+                  <select className={field} value="" onChange={(e) => {
+                    const v = home.videos.find((x) => x.key === e.target.value);
+                    if (!v) return;
+                    set({ series: SERIES.find((s) => s === v.series) ?? "", episode: v.episode, ...(domain === "copy" && list.length === 1 && !list[0].text ? { variants: [{ ...list[0], text: v.title }] } : {}) });
+                    setError(domain === "video" ? "已帶入系列與集數。平台只提供貼文文案，沒有劇本或影片內容，請貼上劇本。這支影片已發布，結果不能當成發布前預測。" : "已帶入貼文文案。");
+                  }}>
+                    <option value="">{home.videos.length ? "選擇影片" : "目前沒有可選的影片"}</option>
+                    {home.videos.slice(0, 200).map((v) => <option key={v.key} value={v.key}>{v.platform} {tw(v.at).split(" ")[0]} {v.episode} {v.title.slice(0, 24) || "（無文案）"}</option>)}
+                  </select>
+                </label>
+              )}
+              <label className="text-xs font-bold text-brand-muted">複製既有市調
+                <select className={field} value="" onChange={(e) => call(`?id=${e.target.value}`).then(({ project }: { project: Project }) => { setNamed(true); const x = project.versions[project.versions.length - 1].input; setDraft({ input: { ...x, name: `${project.name}（複製）` } }); }).catch((x) => setError(x.message))}>
+                  <option value="">選擇市調紀錄</option>
+                  {home.rows.filter((r) => !r.archived && !r.seed).map((r) => <option key={r.id} value={r.id}>{MODE_LABEL[r.mode]}｜{r.name}</option>)}
+                </select>
+              </label>
+            </div>
+          </details>
+        )}
+
+        {i.mode === "ab" && (
+          <label className="block text-xs font-bold text-brand-muted">要比較什麼
+            <select className={field} value={i.abKind} onChange={(e) => set({ abKind: e.target.value })}>{AB_KINDS.map((k) => <option key={k[0]}>{k[0]}</option>)}</select>
+          </label>
+        )}
+        {i.mode === "roast" && (
+          <div role="group" aria-label="要審查什麼" className="flex flex-wrap gap-2">
+            {([["video", "短影音"], ["product", "商品"], ["copy", "文案"]] as const).map(([k, l]) => <button key={k} type="button" aria-pressed={i.roastKind === k} onClick={() => set({ roastKind: k })} className={`${btn} ${i.roastKind === k ? "!bg-brand-dark !text-white" : ""}`}>{l}</button>)}
+          </div>
+        )}
+        {visualKind(i) && <p className="rounded-xl bg-amber-50 border border-amber-200 p-3 text-xs font-bold text-amber-800">規則模擬看不懂圖片與影片畫面，只會評估你填的文字。要比較畫面，請先建立，再用結果頁的「複製 ChatGPT 分析指令」。</p>}
+
+        {needProduct && (
+          <label className="block text-xs font-bold text-brand-muted">商品名稱{i.mode === "product" || isPrice ? "（必填）" : ""}
+            <input className={field} maxLength={80} placeholder="例：寵物客製公仔" value={i.productName} onChange={(e) => set({ productName: e.target.value })} />
+            {productType(i.productName) && <span className="text-emerald-700">✓ 辨識為：{productType(i.productName)}</span>}
+          </label>
+        )}
+
+        {isPrice || abPrice ? (
+          <>
+            <VariantEditor dir={home.dir} only v={list[0]} set={setV(0)} textLabel="商品說明" placeholder={TEXT.product[1]} onError={setError} />
+            <div>
+              <p className="text-xs font-bold text-brand-muted mb-1">要比較的售價（NT$）</p>
+              <div className="flex flex-wrap gap-2">
+                {list.map((v, n) => (
+                  <span key={n} className="inline-flex items-center gap-1">
+                    <input type="number" inputMode="numeric" min={1} aria-label={`售價 ${n + 1}`} className={`${field} !w-28`} value={v.price ?? ""} onChange={(e) => setV(n)((x) => ({ ...x, price: e.target.value === "" ? null : Number(e.target.value) }))} />
+                    {n > (i.mode === "ab" ? 1 : 0) && <button type="button" aria-label={`移除售價 ${n + 1}`} className="min-w-[36px] min-h-[44px] text-brand-muted" onClick={() => set({ variants: list.filter((_, k) => k !== n) })}>✕</button>}
+                  </span>
+                ))}
+                {list.length < (i.mode === "ab" ? 4 : 6) && <button type="button" className={btn} onClick={() => set({ variants: [...list, emptyVariant(i.mode === "ab" ? `版本 ${"ABCD"[list.length]}` : `價格 ${list.length + 1}`)] })}>＋ 加一個價格</button>}
+              </div>
+            </div>
+          </>
+        ) : (
+          <div className={list.length > 1 ? "grid md:grid-cols-2 gap-3" : ""}>
+            {list.map((v, n) => (
+              <div key={n} className="space-y-1">
+                <VariantEditor dir={home.dir} only={i.mode !== "ab"} v={v} set={setV(n)} textLabel={textLabel} placeholder={placeholder} price={i.mode === "product" || (i.mode === "roast" && domain === "product")} onError={setError} />
+                {list.length > 2 && <button type="button" className="text-xs font-bold text-brand-muted underline min-h-[36px]" onClick={() => set({ variants: list.filter((_, k) => k !== n) })}>移除這個版本</button>}
+              </div>
+            ))}
+          </div>
+        )}
+        {i.mode === "ab" && !abPrice && list.length < 4 && <button type="button" className={btn} onClick={() => set({ variants: [...list, emptyVariant(`版本 ${"ABCD"[list.length]}`)] })}>＋ 加一個版本</button>}
+
+        {domain !== "product" && (
+          <div className="grid grid-cols-2 gap-3">
+            <label className="text-xs font-bold text-brand-muted">系列{!i.series && series ? "（自動辨識）" : ""}
+              <select className={field} value={series} onChange={(e) => set({ series: e.target.value })}><option value="">未指定</option>{SERIES.map((s) => <option key={s}>{s}</option>)}</select>
+            </label>
+            <label className="text-xs font-bold text-brand-muted">集數{!i.episode && episode ? "（自動辨識）" : ""}
+              <input className={field} maxLength={10} placeholder="EP05 或 B06" value={episode} onChange={(e) => set({ episode: e.target.value })} />
+            </label>
+          </div>
+        )}
+
+        <label className="block text-xs font-bold text-brand-muted">市調名稱（自動產生，可修改）
+          <input className={field} maxLength={80} value={name} onChange={(e) => { setNamed(true); set({ name: e.target.value }); }} />
+        </label>
+
+        <details>
+          <summary className="cursor-pointer text-xs font-bold text-brand-muted">更多選項：{i.mode === "roast" ? "100 位嚴格型受眾" : i.plan === "quick" ? "快速 100 人" : "完整 1,000 人"}・{segments.join("、")}{i.auto ? "（自動選擇）" : ""}</summary>
+          <div className="pt-3 space-y-4">
+            {domain === "product" && (
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                {([["size", "尺寸", "10cm"], ["material", "材質", "全彩石膏"], ["leadTime", "交期", "10 個工作天"]] as const).map(([k, l, ph]) => <label key={k} className="text-xs font-bold text-brand-muted">{l}<input className={field} maxLength={40} placeholder={ph} value={i[k]} onChange={(e) => set({ [k]: e.target.value })} /></label>)}
+                <label className="text-xs font-bold text-brand-muted">成本（填了才算毛利）<input type="number" min={0} className={field} value={i.cost ?? ""} onChange={(e) => set({ cost: e.target.value === "" ? null : Number(e.target.value) })} /></label>
+              </div>
+            )}
+            {domain === "video" && <label className="block text-xs font-bold text-brand-muted">預計片長（秒；不填就依字數估計）<input type="number" min={1} className={`${field} !w-40 block`} value={i.seconds ?? ""} onChange={(e) => set({ seconds: e.target.value === "" ? null : Number(e.target.value) })} /></label>}
+            {i.mode !== "roast" && (
+              <div role="group" aria-label="分析方式" className="grid sm:grid-cols-2 gap-2">
+                {([["quick", "快速市調", "100 位固定受眾，適合日常篩選"], ["full", "完整市調", "1,000 位受眾，用規則運算，免費"]] as const).map(([k, l, s]) => <button key={k} type="button" aria-pressed={i.plan === k} onClick={() => set({ plan: k })} className={`rounded-2xl border p-3 text-left ${i.plan === k ? "border-brand-orange bg-brand-peach-light" : "border-gray-300 bg-white"}`}><span className="block text-sm font-black text-brand-dark">{l}</span><span className="text-xs font-semibold text-brand-muted">{s}</span></button>)}
+              </div>
+            )}
+            <div>
+              <p className="text-xs font-bold text-brand-muted mb-2">受眾（可複選；數字是人物資料庫中符合的人數）</p>
+              <div className="flex flex-wrap gap-2">
+                <button type="button" aria-pressed={i.auto} onClick={() => set({ auto: true })} className={`${btn} ${i.auto ? "!bg-brand-dark !text-white" : ""}`}>自動選擇</button>
+                {SEGMENTS.map(([s]) => { const on = segments.includes(s); return <button key={s} type="button" aria-pressed={on} onClick={() => { const next = i.auto ? [s] : on ? segments.filter((x) => x !== s) : [...segments, s]; set({ auto: false, segments: next.length ? next : [GENERAL] }); }} className={`${btn} ${on ? "!border-brand-orange !bg-brand-peach-light" : ""}`}>{s} {(i.mode === "roast" ? home.personas.strict : home.personas.counts)[s] ?? 0}</button>; })}
+              </div>
+            </div>
+            {i.mode === "ab" && <label className="flex items-center gap-2 text-xs font-bold text-brand-dark min-h-[44px]"><input type="checkbox" className="w-5 h-5" checked={i.split} onChange={(e) => set({ split: e.target.checked })} />隨機分組（預設是同一批人看所有版本，比較公平）</label>}
+          </div>
+        </details>
+      </fieldset>
+
+      {error && <p role="alert" className="rounded-2xl bg-amber-50 border border-amber-200 p-3 text-xs font-bold text-amber-800">{error}</p>}
+      {busy && (
+        <ol aria-live="polite" className={`${box} p-4 grid grid-cols-5 gap-1 text-center text-[11px] sm:text-xs font-bold`}>
+          {STAGES.map((s, n) => <li key={s} className={n < stage ? "text-emerald-700" : n === stage ? "text-brand-orange" : "text-gray-400"}><span className="block text-lg" aria-hidden>{n < stage ? "✓" : n === stage ? "●" : "○"}</span>{s}</li>)}
+        </ol>
+      )}
+      <div className="sticky bottom-3 z-10 flex flex-col sm:flex-row sm:items-center gap-2 rounded-3xl bg-white/95 border border-brand-border shadow-sm p-3">
+        <button type="button" className={`${primary} w-full sm:w-auto`} disabled={busy} onClick={start}>{busy ? "分析中…" : "開始 AI 市調"}</button>
+        <span className="text-[11px] font-semibold text-brand-muted text-center sm:text-left">規則模擬，預估費用 NT$0，不會呼叫付費 AI</span>
+      </div>
+    </div>
+  );
+}
+
+const TABS = ["新增市調", "歷史紀錄", "成效驗證"] as const;
+export default function MarketRoom({ episodes, episodePeriod }: { episodes: EpisodeRow[] | null; episodePeriod: string }) {
+  const [tab, setTab] = useState(0);
+  const [home, setHome] = useState<Home | null>(null);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [draft, setDraft] = useState<Draft | null>(null);
+  const [open, setOpen] = useState("");
+  const [gear, setGear] = useState(false);
+  const load = useCallback(() => call("").then((j) => { setHome(j); setError(""); }).catch((e) => setError(`讀取失敗：${e.message}`)), []);
+  useEffect(() => { load(); }, [load]);
+  const show = (id: string, note = "") => { setOpen(id); setNotice(note); setGear(false); };
+  const go = (n: number) => { setTab(n); setOpen(""); setGear(false); setNotice(""); };
+
+  return (
+    <div className="space-y-4">
+      <div className="flex items-center gap-2">
+        <div role="tablist" aria-label="AI 市調室" className="flex-1 grid grid-cols-3 gap-1 bg-white p-1.5 rounded-2xl border border-brand-border shadow-sm">
+          {TABS.map((t, n) => <button key={t} type="button" role="tab" aria-selected={tab === n && !gear} onClick={() => go(n)} className={`min-h-[44px] rounded-xl text-sm font-extrabold ${tab === n && !gear ? "bg-brand-orange text-white" : "text-brand-muted hover:bg-gray-50"}`}>{t}</button>)}
+        </div>
+        <button type="button" aria-label="進階設定" aria-pressed={gear} title="進階設定" onClick={() => setGear(!gear)} className={`w-14 h-14 rounded-2xl border border-brand-border shadow-sm text-xl ${gear ? "bg-brand-dark text-white" : "bg-white"}`}>⚙</button>
+      </div>
+      {error && <p role="alert" className="rounded-2xl bg-rose-50 border border-rose-200 p-3 text-xs font-bold text-rose-700">{error} <button type="button" className="underline" onClick={load}>重試</button></p>}
+      {home?.platformError && <p className="text-xs font-bold text-amber-700">{home.platformError} 的平台資料讀取失敗，影片清單可能不完整。</p>}
+      {!home ? !error && <p className={`${box} p-10 text-center text-xs font-bold text-brand-muted`}>載入中…</p> : gear ? <MarketSettings home={home} reload={load} /> : open ? (
+        <MarketReport key={open} id={open} notice={notice} home={home} onBack={() => setOpen("")} onChanged={load} onRetest={(p, input) => { setDraft({ input: { ...input, auto: false, name: p.name }, parent: { id: p.id, next: p.versions.length + 1 } }); setOpen(""); setTab(0); window.scrollTo({ top: 0 }); }} />
+      ) : (
+        <>
+          {tab === 0 && <NewSurvey key={draft?.parent?.id ?? "new"} home={home} draft={draft} setDraft={setDraft} onDone={(id, note) => { setDraft(null); load(); show(id, note); }} />}
+          {tab === 1 && <MarketHistory home={home} open={show} reload={load} onCopy={(input, name) => { setDraft({ input: { ...input, name: `${name}（複製）` } }); go(0); }} onRetest={(p) => { const v = p.versions[p.versions.length - 1]; setDraft({ input: { ...v.input, auto: false, name: p.name }, parent: { id: p.id, next: p.versions.length + 1 } }); go(0); }} />}
+          {tab === 2 && <MarketVerify open={show} episodes={episodes} episodePeriod={episodePeriod} />}
+        </>
+      )}
+      <p className="text-[11px] font-semibold text-brand-muted text-center">AI 市調室的分數都是模擬，不是真人問卷，也不代表實際成交或流量。</p>
+    </div>
+  );
+}
