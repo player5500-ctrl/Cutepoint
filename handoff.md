@@ -7,7 +7,7 @@
   - 新增審查核心 `src/lib/marketAudit.ts`（文字判讀、八道審查、五種裁決、計分、ChatGPT 批評再核對、共用原則文字），所有相關功能都從這裡取裁決
   - 新模型 B1.0（鳥有歪理八項）、V2.0、C2.0、P2.0；舊模型只留給舊紀錄顯示
   - 重測新增反向驗證（`retest()`，存在新版的 `result.retest`）；結果頁新增預設收合的「AI 自我審查結果」；Excel 多「AI自我審查」「修改前後反向驗證」兩張表，PDF 同步
-- **Remaining**：使用者 push 分支 → Preview 複驗 AB 比較 → 使用者同意後 push main
+- **Remaining**：使用者決定是否 `git push origin HEAD:main` → 上線後唯讀驗收正式站
 - **Key Decisions / Reasons**：
   - 有可觀察證據才扣分；沒命中關鍵字＝資料不足，不是缺點。資料不足會降低涵蓋率，不會拉高或拉低分數
   - 量尺維持 46～86，沒有加分；代價是沒有缺點的劇本分數很接近（B06 與測試案例 B 都是 86.6），規則分不能拿來排誰比較好笑
@@ -17,7 +17,7 @@
 - **Important Modified Files**：新增 `src/lib/marketAudit.ts`；修改 `src/lib/{market,marketVerify}.ts`、`src/app/api/admin/market/route.ts`、`src/components/{MarketReport,MarketImprove,MarketVerify,MarketRoom}.tsx`、`src/components/marketPrint.ts`、`scripts/check-market.mjs`、`docs/AI市調室.md`
 - **Validation**（雲端 Linux 複本、隔離假資料）：`tsc --noEmit`、`npm run lint`、`npm run build`、`npm run check:analytics` PASS（check-market 50 項，含 A～H）；Chromium 桌機 1280／手機 390 實際操作 28/28；舊紀錄檔案在新增、查看後雜湊不變
 - **Preview 驗收（12/31 17:52–17:56，Chrome，`27474f9`，資料在 `market/preview/`）**：B06 貼在文案市調→自動改 B1.0、86.6、零建議；B06「5年前」＋貼文→86.8／85.7；改差重測→「原版較佳」86.6→80.6；商品 75.9（只扣沒寫交期）；價格 990/4980→差異有限；五筆歷史盲測分數不變。留有 5 筆「預覽驗收…」測試紀錄
-- **AB 比較修正（12/31，未在 Preview 複驗）**：資料不足時仍不宣布贏家，但列出各版審查成立的問題與「初步傾向」（分數領先 3 分以上、成立的問題也最少才給；價格比較不給）。`Compare.lean／issues` 為選填欄位，舊紀錄不受影響。驗證：tsc、lint、build、check-market 51 項 PASS；Chromium 桌機／手機通過（假資料）
+- **AB 比較修正（12/31，`fbd9134`，Preview 複驗通過：兩版順序對調，傾向仍是同一份劇本）**：資料不足時仍不宣布贏家，但列出各版審查成立的問題與「初步傾向」（分數領先 3 分以上、成立的問題也最少才給；價格比較不給）。`Compare.lean／issues` 為選填欄位，舊紀錄不受影響。驗證：tsc、lint、build、check-market 51 項 PASS；Chromium 桌機／手機通過（假資料）
 - **測試有改動**：舊測試中驗證 V1.2／C1.1 舊扣分行為的斷言已改成新規則（不是原封不動通過）
 - **未執行**：正式站、正式資料、真的把指令貼到 ChatGPT（用模擬回覆）、實體手機、Preview 上的 Excel／PDF 匯出
 - **Current Problems / Risks**：文字判讀是線索規則，不是語言模型，冷門哏多半會得到「資料不足」；舊的 ChatGPT 指令回覆沒有 `audit`，會被拒收
