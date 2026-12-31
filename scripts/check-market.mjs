@@ -571,6 +571,8 @@ await t("單欄重測與改稿：只改貼文時劇本結果不變；缺貼文�
   const cross = M.diffVersions(legacy, v2);
   assert.ok(cross.differs.some((l) => l.startsWith("規則版本：V1.1／V1.2")) && cross.differs.some((l) => l.includes("設定未知")) && !cross.better.length && !cross.worse.length);
   assert.deepEqual(cross.scores.map((s) => [s.model, s.before === null, s.after === null]), [["V1.2", true, false], ["V1.1", false, false], ["V1.0", false, false]]);
+  const old = (v) => ({ ...v, results: v.results.map((r) => ({ ...r, variants: r.variants.map((x) => ({ ...x, scores: { "V1.1": x.scores["V1.1"] ?? 1, "V1.0": x.scores["V1.0"] ?? 1 } })) })) });
+  assert.deepEqual(M.diffVersions(old(v1), old(v2)).scores.map((s) => s.model), ["V1.1", "V1.0"]); // 兩邊都沒有 V1.2 的舊紀錄，不列空白行
   // 歷史盲測紀錄仍用舊名稱
   assert.deepEqual(M.pilotProject("B01", "x", 79.3, "", "s").versions[0].results[0].variants[0].dims.filter((d) => ["share", "follow"].includes(d.key)).map((d) => d.label), ["分享意願", "追蹤意願"]);
 });

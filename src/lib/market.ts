@@ -1016,8 +1016,8 @@ export function diffVersions(a: Version, b: Version, label?: string): VersionDif
     before: label ? p.scores[x.model] ?? null : x.score, after: label ? q.scores[y.model] ?? null : y.score, better: items.filter((t) => t.now! - t.was! >= 1).map(line), worse: items.filter((t) => t.was! - t.now! >= 1).map(line),
     still: q.dims.filter((d) => d.bad.length).map((d) => `${d.label}：${d.bad[0].text}`).slice(0, 5), note: METHOD_LABEL[method], differs: diffConditions(x, y),
     // 每個評分模型分開列；哪一邊沒測就留空，不補數字
-    scores: modelsOf(domainOf(b.input)).map((m) => ({ model: m.id, before: p.scores[m.id] ?? null, after: q.scores[m.id] ?? null })),
-    post: !pa && !pb ? null : { scores: modelsOf("copy").map((m) => ({ model: m.id, before: pa?.x.scores[m.id] ?? null, after: pb?.x.scores[m.id] ?? null })), before: a.input.variants[Math.max(ka, 0)]?.post ?? "", after: b.input.variants[Math.max(kb, 0)]?.post ?? "", method: pa && pb && pa.r.method !== pb.r.method ? `${METHOD_LABEL[pa.r.method]}／${METHOD_LABEL[pb.r.method]}` : "" },
+    scores: modelsOf(domainOf(b.input)).map((m) => ({ model: m.id, before: p.scores[m.id] ?? null, after: q.scores[m.id] ?? null })).filter((z) => z.before !== null || z.after !== null), // 兩邊都沒測的模型不列空白行
+    post: !pa && !pb ? null : { scores: modelsOf("copy").map((m) => ({ model: m.id, before: pa?.x.scores[m.id] ?? null, after: pb?.x.scores[m.id] ?? null })).filter((z) => z.before !== null || z.after !== null), before: a.input.variants[Math.max(ka, 0)]?.post ?? "", after: b.input.variants[Math.max(kb, 0)]?.post ?? "", method: pa && pb && pa.r.method !== pb.r.method ? `${METHOD_LABEL[pa.r.method]}／${METHOD_LABEL[pb.r.method]}` : "" },
     pending: method === "rule" && has(a, "ai_group"), texts: { label: q.label, before: text(a, p.label), after: text(b, q.label) },
   };
 }
