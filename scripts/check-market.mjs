@@ -401,6 +401,8 @@ await t("抽樣：137 位符合 → 一般 137、快速 100、精準 1,000 且�
   const ex = P.expandPersonas(lib, ["養鳥族群"], "any");
   assert.ok(ex.people.every((p) => /鳥|鸚鵡/.test(p.pet)) && ex.people.slice(137).every(P.plausible)); // 全部符合條件，擴充人物欄位彼此合理
   assert.deepEqual(ex.people.slice(0, 137).map((p) => p.id).sort(), P.inSegments(lib, ["養鳥族群"]).map((p) => p.id).sort()); // 原庫符合的全部保留
+  assert.deepEqual(P.expandPersonas(lib, ["養鳥族群"], "all"), ex); // 只有一個受眾時，任一項／全部抽到同一批人
+  assert.equal(M.cleanInput({ mode: "video", sampling: "precise", match: "all", segments: ["養鳥族群"], variants: [{ text: "x" }] }).match, "any");
   assert.ok(ex.people.slice(137).every((p) => p.id.startsWith("PX-")) && new Set(ex.people.map((p) => p.id)).size === 1000 && new Set(ex.people.map(P.personaKey)).size === 1000); // 獨立編號、沒有重複人物
   assert.ok(new Set(ex.people.slice(137).map((p) => p.type)).size === 10 && new Set(ex.people.slice(137).map((p) => P.ageBand(p.age))).size === 6); // 保留群體內差異
   assert.equal(JSON.stringify(lib), frozen); // 原庫唯讀

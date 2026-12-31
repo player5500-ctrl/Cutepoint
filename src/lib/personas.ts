@@ -169,6 +169,7 @@ export interface Expanded { people: Persona[]; base: number; extra: number; miss
 /** 先保留原庫符合的人，再用固定種子分批生成符合條件的新人物，補到 need 位。湊不滿就照實回報缺口與原因，不放寬條件 */
 export function expandPersonas(all: Persona[], names: string[], match: Match, need = PRECISE_SIZE, batch = 500, maxBatches = 40): Expanded {
   const targets = SEGMENTS.filter(([n]) => n !== GENERAL && names.includes(n));
+  if (targets.length < 2) match = "any"; // 一個受眾時「任一項／全部」是同一件事，種子要一樣
   const seed = Math.floor(hash01(`${PERSONA_SEED}|${GENERATOR}|${match}|${targets.map((t) => t[0]).join("+")}`) * 2 ** 31);
   if (!targets.length) return { people: [], base: 0, extra: 0, missing: need, reason: "精準市調需要先指定目標受眾", seed, tried: 0 };
   const fits = (p: Persona) => (match === "all" ? targets.every((t) => t[1](p)) : targets.some((t) => t[1](p)));

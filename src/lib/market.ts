@@ -152,7 +152,7 @@ export function cleanInput(raw: unknown, isFile: (p: unknown) => boolean): Input
   const sampling = o.sampling === "precise" && mode !== "roast" ? "precise" : "general";
   if (sampling === "precise" && !segments.some((s) => s !== GENERAL)) throw new Error("精準市調需要先指定目標受眾");
   return {
-    sampling, match: o.match === "all" ? "all" : "any",
+    sampling, match: o.match === "all" && segments.filter((x) => x !== GENERAL).length > 1 ? "all" : "any", // 只有一個受眾時兩種比對相同，統一記成任一項（抽樣種子才會一樣）
     mode, abKind, roastKind, variants, name: str(o.name, 80) || MODE_LABEL[mode], series: SERIES.find((s) => s === o.series) ?? "", episode: str(o.episode, 10).toUpperCase(),
     productName: str(o.productName, 80), size: str(o.size, 40), material: str(o.material, 60), leadTime: str(o.leadTime, 40), cost: num(o.cost, 10_000_000, "成本"), seconds: num(o.seconds, 36000, "片長"),
     plan: o.plan === "quick" && sampling !== "precise" ? "quick" : "full", segments: segments.length ? segments : [GENERAL], auto: o.auto !== false, split: mode === "ab" && o.split === true,
