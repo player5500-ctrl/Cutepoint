@@ -173,7 +173,7 @@ function audienceOf(i: Input) {
   return { precise, segments, match: (i.match ?? "any") as Match, query: `?view=audience&segments=${encodeURIComponent(segments.join(","))}&match=${i.match ?? "any"}&mode=${precise ? "precise" : "general"}` };
 }
 interface Audience { total: number; eligible: number; strict: number; precise: { keep: number; add: number; missing: number; reason: string } | null }
-export type Draft = { input: Input; parent?: { id: string; next: number; want: number } };
+export type Draft = { input: Input; parent?: { id: string; next: number; want: number }; focus?: "post" };
 /** 新的市調（新增、複製、另存）從 1,000 人開始；重測沿用原版的人數，方便前後比較 */
 const anew = (input: Input): Input => ({ ...input, plan: "full" });
 const parentOf = (p: Project) => ({ id: p.id, next: p.versions.length + 1, want: mainResult(p.versions[p.versions.length - 1]).want });
@@ -310,10 +310,11 @@ function NewSurvey({ home, draft, setDraft, onDone }: { home: Home; draft: Draft
             <VariantEditor dir={home.dir} only v={list[0]} set={setV(0)} textLabel="商品說明" placeholder={TEXT.product[1]} onError={setError} />
             <div>
               <p className="text-xs font-bold text-brand-muted mb-1">要比較的售價（NT$）</p>
+              <p className="text-xs text-brand-muted mb-2">同一件商品，你考慮賣多少錢就填幾個價格：一格一個，最少 {i.mode === "ab" ? 2 : 1} 個、最多 {i.mode === "ab" ? 4 : 6} 個，不能重複。出現的格子都要填，用不到的按 ✕ 移除。結果會比較哪個價格的「模擬接受度 × 售價」最高（有填成本就比毛利），不是實際成交預測。</p>
               <div className="flex flex-wrap gap-2">
                 {list.map((v, n) => (
                   <span key={n} className="inline-flex items-center gap-1">
-                    <input type="number" inputMode="numeric" min={1} aria-label={`售價 ${n + 1}`} className={`${field} !w-28`} value={v.price ?? ""} onChange={(e) => setV(n)((x) => ({ ...x, price: e.target.value === "" ? null : Number(e.target.value) }))} />
+                    <input type="number" inputMode="numeric" min={1} aria-label={`售價 ${n + 1}`} placeholder={`例：${[299, 399, 499, 599, 699, 799][n]}`} className={`${field} !w-28`} value={v.price ?? ""} onChange={(e) => setV(n)((x) => ({ ...x, price: e.target.value === "" ? null : Number(e.target.value) }))} />
                     {n > (i.mode === "ab" ? 1 : 0) && <button type="button" aria-label={`移除售價 ${n + 1}`} className="min-w-[36px] min-h-[44px] text-brand-muted" onClick={() => set({ variants: list.filter((_, k) => k !== n) })}>✕</button>}
                   </span>
                 ))}
@@ -334,7 +335,7 @@ function NewSurvey({ home, draft, setDraft, onDone }: { home: Home; draft: Draft
         {i.mode === "video" && (
           <div className="space-y-2">
             <label className="block text-xs font-bold text-brand-muted">社群貼文（選填；和劇本分開評分，互不影響）
-              <textarea rows={3} maxLength={3000} placeholder="要發在 FB／IG 的貼文文字。沒有可以先不填。" className={`${field} mt-1`} value={list[0].post ?? ""} onChange={(e) => setV(0)((x) => ({ ...x, post: e.target.value }))} />
+              <textarea rows={3} maxLength={3000} autoFocus={draft?.focus === "post"} onFocus={draft?.focus === "post" ? (e) => e.target.scrollIntoView({ block: "center" }) : undefined} placeholder="要發在 FB／IG 的貼文文字。沒有可以先不填。" className={`${field} mt-1`} value={list[0].post ?? ""} onChange={(e) => setV(0)((x) => ({ ...x, post: e.target.value }))} />
             </label>
             {postOnly && <p role="status" className="rounded-xl bg-sky-50 border border-sky-200 p-3 text-xs font-bold text-sky-800">只填了社群貼文：會直接用社群文案市調評估，不會產生劇本分數。</p>}
             {mixedText(list[0].text) && <p role="status" className="rounded-xl bg-amber-50 border border-amber-200 p-3 text-xs font-bold text-amber-800">劇本欄裡有 Hashtag、「貼文：」或呼籲（按讚、追蹤、分享、下集）。這些在劇本評分不加分也不扣分；如果是貼文內容，請自己移到社群貼文欄。系統不會自動拆開或合併。</p>}
@@ -461,7 +462,7 @@ export default function MarketRoom({ episodes, episodePeriod }: { episodes: Epis
       {error && <p role="alert" className="rounded-2xl bg-rose-50 border border-rose-200 p-3 text-xs font-bold text-rose-700">{error} <button type="button" className="underline" onClick={load}>重試</button></p>}
       {home?.platformError && <p className="text-xs font-bold text-amber-700">{home.platformError} 的平台資料讀取失敗，影片清單可能不完整。</p>}
       {!home ? !error && <p className={`${box} p-10 text-center text-xs font-bold text-brand-muted`}>載入中…</p> : gear ? <MarketSettings home={home} reload={load} /> : open ? (
-        <MarketReport key={open} id={open} notice={notice} home={home} onVerify={() => guard(() => { go(2); window.scrollTo({ top: 0 }); })} guard={guard} setDirty={setDirty} onSplit={(input) => guard(() => openDraft({ input: anew(input) }, toForm))} onBack={() => guard(() => setOpen(""))} onChanged={load} onRetest={(p, input) => guard(() => openDraft({ input: { ...input, auto: false, name: p.name }, parent: parentOf(p) }, toForm))} />
+        <MarketReport key={open} id={open} notice={notice} home={home} onVerify={() => guard(() => { go(2); window.scrollTo({ top: 0 }); })} guard={guard} setDirty={setDirty} onSplit={(input) => guard(() => openDraft({ input: anew(input) }, toForm))} onBack={() => guard(() => setOpen(""))} onChanged={load} onRetest={(p, input, focus) => guard(() => openDraft({ input: { ...input, auto: false, name: p.name }, parent: parentOf(p), focus }, toForm))} />
       ) : (
         <>
           {tab === 0 && <NewSurvey key={draft?.parent?.id ?? "new"} home={home} draft={draft} setDraft={setDraft} onDone={(id, note) => { setDraft(null); load(); show(id, note); }} />}

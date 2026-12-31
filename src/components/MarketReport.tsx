@@ -88,7 +88,7 @@ function TrackPanel({ p, home, version, save, extra }: { p: Project; home: Home;
   );
 }
 
-export default function MarketReport({ id, notice, home, onBack, onChanged, onRetest, onVerify, onSplit, guard, setDirty }: { id: string; notice: string; home: Home; onBack: () => void; onChanged: () => void; onRetest: (p: Project, input: Input) => void; onVerify: () => void; onSplit: (input: Input) => void; guard: (fn: () => void) => void; setDirty: (b: boolean) => void }) {
+export default function MarketReport({ id, notice, home, onBack, onChanged, onRetest, onVerify, onSplit, guard, setDirty }: { id: string; notice: string; home: Home; onBack: () => void; onChanged: () => void; onRetest: (p: Project, input: Input, focus?: "post") => void; onVerify: () => void; onSplit: (input: Input) => void; guard: (fn: () => void) => void; setDirty: (b: boolean) => void }) {
   const cmp = useRef<HTMLElement>(null);
   const [work, setWork] = useState<Tracked | null>(null);
   const [workErr, setWorkErr] = useState("");
@@ -216,6 +216,7 @@ export default function MarketReport({ id, notice, home, onBack, onChanged, onRe
                 </> : <>
                   <p className="text-base font-black text-gray-600">尚未提供，可選填</p>
                   <p className="text-brand-muted">沒有貼文不會算零分，也不會拉低劇本分數。</p>
+                  <button type="button" className={`${btn} w-full`} onClick={() => onRetest(p, v.input, "post")}>貼上我的文案</button>
                   {hasScript && <button type="button" className={`${btn} w-full`} aria-expanded={panel === "improve" && impPost} onClick={() => openImprove(true)}>依劇本產生貼文草稿</button>}
                 </>}
               </div>
