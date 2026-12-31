@@ -37,6 +37,11 @@ export interface SourceState {
   message: string;
   rateCount?: number;
   retryAfter?: string;
+  hiddenPosts?: HiddenPost[]; // 有留言但讀不到內容的貼文
+}
+export interface HiddenPost {
+  url: string;
+  label: string;
 }
 export interface LeadStore {
   comments: Record<string, Comment>;

@@ -1,7 +1,17 @@
 # handoff｜Cutepoint 官網
 
+## Current Task（2026-12-31）：社群商機列出「讀不到留言」的貼文連結
+- **Status**：4 檔已 commit（本機），**尚未 push／部署**
+- **補驗（16:55，雲端副本）**：tsc、eslint src、next build、check:analytics PASS；Chromium 桌機／手機以假資料確認清單可展開、連結開新分頁、無橫向捲動。真實 Meta 資料未驗。下方舊紀錄的「未執行」三項以本行為準
+- **Completed**：同步時記下「Meta 回報有留言、清單為空」的貼文（`SourceState.hiddenPosts`），後台同步狀態下方可展開看連結（標 Reels／貼文、文案前段、留言數）
+- **Important Modified Files**：`src/lib/leads.ts`、`src/lib/metaReels.ts`、`src/app/api/admin/leads/sync/route.ts`、`src/components/Leads.tsx`
+- **Validation**：`tsc --noEmit` PASS；`check-leads` 5 項、`check-reels` 17 項 PASS；hiddenPosts 解析以一次性腳本檢查 PASS。**未執行／未完成**：eslint（150 秒逾時）、next build、瀏覽器畫面、真實 Meta 資料
+- **Remaining / Next Step**：`git push origin HEAD:main` → 部署後按「手動同步」→ 展開清單比對原貼文（實際原因仍未查明）
+- **Pitfalls**：清單只涵蓋各來源最新一頁（25 篇），同一支影片可能在「貼文」「Reels」各列一次
+
 ## Current Task（2026-12-31）：AI 市調室「抽樣方式（一般／精準）＋劇本與社群貼文分開評分」
 - **Status**：**完成並上線**（12/31，origin/main = `19ce25c`）。正式站唯讀驗收通過（含版本比較空白 V1.2 列的修正：B05 V2/V3 只剩 V1.1、V1.0）
+- **追加（16:30，已上線並驗收）**：社群文案卡「尚未提供」加「貼上我的文案」按鈕（開重測表單並跳到社群貼文欄）；價格市調售價欄加用法說明與範例。改 `MarketReport.tsx`、`MarketRoom.tsx`。驗證：tsc、lint、build、check:analytics PASS，Chromium 桌機／手機新按鈕與說明通過、抽樣分欄 77/77。Preview 未另驗。已 push（origin/main=`8a601af`）。正式站唯讀驗收（16:40，Chrome）：價格市調說明與範例顯示、短影音 B01 的「貼上我的文案」開重測表單且社群貼文欄取得焦點（欄位在畫面底部邊緣），未送出、未寫入資料。
 - **Completed**：
   - 表單「受眾與抽樣方式」區塊：一般市調／精準市調單選、目標受眾、符合任一項／符合全部、勾選後即時顯示原庫符合人數、一鍵改用另一種方式（保留已填內容）
   - 精準抽樣 `expandPersonas()`：保留原庫符合者，用固定種子生成符合條件的合成人物補到 1,000；獨立編號 `PX-…`、去重、欄位合理性檢查；不足時回報缺口與原因、不放寬條件；原庫唯讀

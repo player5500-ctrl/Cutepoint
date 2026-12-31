@@ -66,6 +66,7 @@ async function run() {
       }
       const own = await ownAccounts(platform);
       let hidden = 0;
+      const hiddenPosts: NonNullable<SourceState["hiddenPosts"]> = [];
       let truncated = 0;
       const errors: string[] = [];
       let sources = 0;
@@ -75,6 +76,7 @@ async function run() {
           const latest = await fetchComments(key, own);
           incoming.push(...latest.comments);
           hidden += latest.hidden;
+          hiddenPosts.push(...latest.hiddenPosts);
           truncated += latest.truncated;
           sources++;
           // 歷史補抓（最低優先）：每次多讀一頁較舊的貼文
@@ -94,10 +96,10 @@ async function run() {
       }
       if (!sources) sync[platform] = { ok: false, at, okAt: old?.okAt, kind: "unsupported", message: errors[0] ?? "Meta 不支援讀取" };
       else if (hidden && !incoming.some((c) => c.platform === platform)) {
-        sync[platform] = { ok: false, at, okAt: old?.okAt, kind: "permission", message: `Meta 顯示有 ${hidden} 則貼文有留言，但讀不到內容（多半是權限或應用程式存取層級不足）` };
+        sync[platform] = { ok: false, at, okAt: old?.okAt, kind: "permission", message: `Meta 顯示有 ${hidden} 則貼文有留言，但讀不到內容（多半是權限或應用程式存取層級不足）`, hiddenPosts };
       } else {
         const notes = [errors.length ? "部分來源讀取失敗" : "", hidden ? `${hidden} 則貼文的留言讀不到` : "", truncated ? `${truncated} 則貼文留言超過 50 則，只讀最新 50 則` : ""].filter(Boolean);
-        sync[platform] = { ok: true, at, okAt: at, message: notes.join("；") };
+        sync[platform] = { ok: true, at, okAt: at, message: notes.join("；"), hiddenPosts };
       }
     } catch (e) {
       const kind = kindOf(e);

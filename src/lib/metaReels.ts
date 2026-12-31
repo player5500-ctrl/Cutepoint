@@ -293,6 +293,7 @@ export interface CommentPage {
   comments: Incoming[];
   next: string; // 更舊貼文的游標；"" ＝沒有了
   hidden: number; // Meta 回報有留言、卻一則都讀不到的貼文數
+  hiddenPosts: { url: string; label: string }[];
   truncated: number; // 留言超過一次讀取上限的貼文數
 }
 
@@ -337,14 +338,13 @@ export async function fetchComments(source: CommentSource, own: { id: string; us
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export function parseComments(source: CommentSource, json: any, own: { id: string; username: string }): CommentPage {
-  const out: CommentPage = { comments: [], next: json.paging?.next ? String(json.paging.cursors?.after ?? "") : "", hidden: 0, truncated: 0 };
+  const out: CommentPage = { comments: [], next: json.paging?.next ? String(json.paging.cursors?.after ?? "") : "", hidden: 0, hiddenPosts: [], truncated: 0 };
   const iso = (s: string) => new Date(s).toISOString();
   for (const p of json.data ?? []) {
     const ig = source === "ig";
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const list: any[] = p.comments?.data ?? [];
     const total = ig ? (num(p.comments_count) ?? 0) : (num(p.comments?.summary?.total_count) ?? 0);
-    if (total > 0 && !list.length) out.hidden++;
     if (p.comments?.paging?.next) out.truncated++;
     const rawUrl = String((ig ? p.permalink : p.permalink_url) ?? "");
     const post = {
@@ -353,6 +353,11 @@ export function parseComments(source: CommentSource, json: any, own: { id: strin
       postName: String((ig ? p.caption : source === "fbPosts" ? p.message : p.description) ?? "").slice(0, 120),
       url: rawUrl ? new URL(rawUrl, "https://www.facebook.com").href : "",
     };
+    if (total > 0 && !list.length) {
+      out.hidden++;
+      const kind = source === "fbReels" ? "Reels" : "貼文";
+      out.hiddenPosts.push({ url: post.url, label: `${kind}｜${post.postName.split("\n")[0].slice(0, 30) || post.postId}（${total} 則留言）` });
+    }
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const mine = (c: any) => (ig ? (!!own.username && c.username === own.username) || c.from?.id === own.id : c.from?.id === own.id);
     // eslint-disable-next-line @typescript-eslint/no-explicit-any

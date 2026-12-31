@@ -208,10 +208,24 @@ export default function Leads({ api, reels }: { api: LeadsApi; reels: Reel[] }) 
             {(["FB", "IG"] as const).map((p) => {
               const x = store.sync[p];
               return (
-                <p key={p} className={!x ? "text-brand-muted" : x.ok ? "text-emerald-700" : "text-rose-700"}>
-                  {p}：{!x ? "尚未同步" : x.ok ? "✓ 正常" : `⚠ ${x.message}`}｜最後成功 {time(x?.okAt)}
-                  {x?.ok && x.message ? `（${x.message}）` : ""}
-                </p>
+                <div key={p}>
+                  <p className={!x ? "text-brand-muted" : x.ok ? "text-emerald-700" : "text-rose-700"}>
+                    {p}：{!x ? "尚未同步" : x.ok ? "✓ 正常" : `⚠ ${x.message}`}｜最後成功 {time(x?.okAt)}
+                    {x?.ok && x.message ? `（${x.message}）` : ""}
+                  </p>
+                  {!!x?.hiddenPosts?.length && (
+                    <details className="text-brand-muted">
+                      <summary className="cursor-pointer">查看讀不到留言的貼文</summary>
+                      <ul className="list-disc pl-5 pt-1 space-y-1 break-words">
+                        {x.hiddenPosts.map((h, i) => (
+                          <li key={i}>
+                            {h.url ? <a href={h.url} target="_blank" rel="noopener noreferrer" className="underline">{h.label}</a> : h.label}
+                          </li>
+                        ))}
+                      </ul>
+                    </details>
+                  )}
+                </div>
               );
             })}
           </div>
