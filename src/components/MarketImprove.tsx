@@ -3,7 +3,8 @@
 // 一鍵產生改善版本：草稿只在瀏覽器裡，不計分、不寫入；按「套用並重測」才用既有流程建立下一個版本
 import { useEffect, useMemo, useRef, useState } from "react";
 import { box, btn, call, field, primary, runAnalyze } from "@/components/MarketRoom";
-import { buildRewritePrompt, diffSentences, domainOf, parseRewrite, postDraft, postInputOf, rowsOf, ruleRewrite, versionFacts, type Project, type Rewrite, type VariantResult, type Version } from "@/lib/market";
+import { KEEP } from "@/lib/marketAudit";
+import { buildRewritePrompt, diffSentences, domainOf, issuesOf, parseRewrite, postDraft, postInputOf, rowsOf, ruleRewrite, versionFacts, type Project, type Rewrite, type VariantResult, type Version } from "@/lib/market";
 
 type Base = { text: string; how: "rule" | "chatgpt" | "none" | "draft"; changes: Rewrite["changes"] };
 /** 標出有差異的句子：原文用刪除線、改稿用底線加粗（不只靠顏色） */
@@ -30,6 +31,7 @@ export default function MarketImprove({ p, v, k, x, post, guard, setDirty, onClo
   const noText = (!original && !seed) || v.input.mode === "price" || (v.input.mode === "ab" && v.input.abKind === "商品價格");
   const multi = v.input.variants.length > 1;
   const rw = useMemo(() => (noText || !original ? null : ruleRewrite(input, variant, x)), [noText, original, input, variant, x]);
+  const clean = !noText && !!original && !issuesOf(input, variant, x).length; // 審查後沒有成立的問題
   const [base, setBase] = useState<Base>(() => (rw ? { text: rw.text, how: "rule", changes: rw.changes } : seed ? { text: seed, how: "draft", changes: [] } : { text: original, how: "none", changes: [] }));
   const [draft, setDraft] = useState(base.text);
   const [full, setFull] = useState(false);
@@ -101,7 +103,7 @@ export default function MarketImprove({ p, v, k, x, post, guard, setDirty, onClo
           <p>處理的問題：<b>{rw.dim}</b>｜{rw.basis}{rw.roast && `（毒舌審查「${rw.roast}」也提到）`}</p>
           {rw.skipped && <p className="text-brand-muted">{rw.skipped}</p>}
         </div>
-      ) : seed ? <p role="status" className="rounded-xl bg-sky-50 border border-sky-200 p-3 font-bold text-sky-800">這是依劇本做的起點：取劇本第一句，加一句固定的提問。請改成你自己的口吻。貼文評分只會讀貼文，不會讀劇本；套用後劇本的分數不變。</p> : <p role="status" className="rounded-xl bg-amber-50 border border-amber-200 p-3 font-black text-amber-800">這次沒有可安全自動修改的句子。<span className="block font-semibold">規則改稿只會刪掉或搬動已有的句子，不會替你寫新的。你可以直接在下面修改，或用 ChatGPT 改稿（要自己貼過去再貼回來）。</span></p>}
+      ) : seed ? <p role="status" className="rounded-xl bg-sky-50 border border-sky-200 p-3 font-bold text-sky-800">這是依劇本做的起點：取劇本第一句，加一句固定的提問。請改成你自己的口吻。貼文評分只會讀貼文，不會讀劇本；套用後劇本的分數不變。</p> : <p role="status" className="rounded-xl bg-amber-50 border border-amber-200 p-3 font-black text-amber-800">{clean ? KEEP : "這次沒有可安全自動修改的句子。"}<span className="block font-semibold">{clean ? "審查後沒有成立的問題，所以不會為了改而改。" : ""}規則改稿只會刪掉或搬動已有的句子，不會替你寫新的。你可以直接在下面修改，或用 ChatGPT 改稿（要自己貼過去再貼回來）。</span></p>}
 
       <div className="grid md:grid-cols-2 gap-3">
         <div className="md:order-2 space-y-1">

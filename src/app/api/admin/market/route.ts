@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
-import { buildPrompt, cleanInput, domainOf, EmptySample, kindOf, postOf, type Result, type VariantResult, fingerprintText, LEVELS, mainResult, METHOD_LABEL, MODE_LABEL, MODELS, parsePaste, PLAN_SIZE, REWRITE_FIELD, REWRITE_HOW, ROAST_SIZE, SAMPLING_LABEL, modelsOf, runRule, shortReason, sourceLine, STAGES, DIMS, FILM_DIMS, type IndexRow, type Project, type Version } from "@/lib/market";
+import { buildPrompt, cleanInput, dimsOf, domainOf, EmptySample, kindOf, postOf, postModel, postScore, filmComplete, modelById, retest, type Result, type VariantResult, fingerprintText, LEVELS, mainResult, METHOD_LABEL, MODE_LABEL, MODELS, parsePaste, PLAN_SIZE, REWRITE_FIELD, REWRITE_HOW, ROAST_SIZE, SAMPLING_LABEL, runRule, shortReason, sourceLine, STAGES, FILM_DIMS, type IndexRow, type Project, type Version } from "@/lib/market";
+import { TYPE_LABEL, VERDICTS } from "@/lib/marketAudit";
 import { isMarketFile } from "@/lib/marketFiles";
 import { marketGuard } from "@/lib/marketGuard";
 import { addPilots, Busy, DIR, findPilot, isId, loadIndex, loadPersonas, loadProject, locked, pilotDiff, saveIndex, savePersonas, saveProject, sha, type MarketIndex } from "@/lib/marketStore";
@@ -78,8 +79,10 @@ function exportOne(p: Project) {
     ...(x.post ? [{ ver, r, x: x.post, part: "社群貼文", post: true }] : []),
   ]));
   return writeXlsx([
-    { name: "摘要", rows: [["版本", "時間", "內容（分開評分）", "方法（非真人調查）", "抽樣方式", "實際人數", "原庫人數", "擴充人數（合成）", "目標人數", "原庫符合", "人數說明", "毒舌審查人數", "毒舌審查分數（獨立）", "受眾", "素材版本", "模型", "分數", "決策建議", "最大優勢", "最大問題", "優先改善"], ...rows.map(({ ver, r, x, part, post }) => [`V${ver.no}`, tw(r.at), part, METHOD_LABEL[r.method], r.sample ? SAMPLING_LABEL[r.sample.mode] : "未知（舊紀錄）", r.n, r.sample?.base ?? "未知", r.sample?.extra ?? "未知", r.want, r.eligible, shortReason(r, ver.input.mode === "roast"), ver.input.mode === "roast" ? "" : x.strict?.n ?? "", ver.input.mode === "roast" ? "" : x.strict?.score ?? "", r.segments.join("、"), x.label, post ? modelsOf("copy")[0].id : r.model, x.scores[post ? modelsOf("copy")[0].id : r.model], post ? "" : LEVELS[r.level].text, x.best, x.worst, x.topFix])] },
-    { name: "各項評分", rows: [["版本", "方法", "內容（分開評分）", "素材版本", "項目", "分數"], ...rows.flatMap(({ ver, r, x, part }) => [...Object.entries(x.scores).map(([k, s]) => [`V${ver.no}`, METHOD_LABEL[r.method], part, x.label, `總分 ${k}`, s ?? "未評估"]), ...x.dims.map((d) => [`V${ver.no}`, METHOD_LABEL[r.method], part, x.label, d.label, d.score ?? "未評估"]), ...(x.film ? Object.entries(x.film).map(([k, s]) => [`V${ver.no}`, METHOD_LABEL[r.method], "成片", x.label, `成片（ChatGPT 回報，請核對版本）｜${FILM_DIMS.find((d) => d.key === k)?.label ?? k}`, s ?? "未評估"]) : [])])] },
+    { name: "摘要", rows: [["版本", "時間", "內容（分開評分）", "方法（非真人調查）", "抽樣方式", "實際人數", "原庫人數", "擴充人數（合成）", "目標人數", "原庫符合", "人數說明", "毒舌審查人數", "毒舌審查分數（獨立）", "受眾", "素材版本", "模型", "分數", "決策建議", "最大優勢", "最大問題", "優先改善"], ...rows.map(({ ver, r, x, part, post }) => [`V${ver.no}`, tw(r.at), part, METHOD_LABEL[r.method], r.sample ? SAMPLING_LABEL[r.sample.mode] : "未知（舊紀錄）", r.n, r.sample?.base ?? "未知", r.sample?.extra ?? "未知", r.want, r.eligible, shortReason(r, ver.input.mode === "roast"), ver.input.mode === "roast" ? "" : x.strict?.n ?? "", ver.input.mode === "roast" ? "" : x.strict?.score ?? "", r.segments.join("、"), x.label, post ? postModel(x) : r.model, post ? postScore(x) : x.scores[r.model], post ? "" : LEVELS[r.level].text, x.best, x.worst, x.topFix])] },
+    { name: "各項評分", rows: [["版本", "方法", "內容（分開評分）", "素材版本", "項目", "分數", "資料涵蓋率%"], ...rows.flatMap(({ ver, r, x, part }) => [...Object.entries(x.scores).map(([k, s]) => [`V${ver.no}`, METHOD_LABEL[r.method], part, x.label, `總分 ${k}`, s ?? "未評估", x.coverage]), ...x.dims.map((d) => [`V${ver.no}`, METHOD_LABEL[r.method], part, x.label, d.label, d.score ?? "未評估"]), ...(filmComplete(x.film) ? Object.entries(x.film!).map(([k, s]) => [`V${ver.no}`, METHOD_LABEL[r.method], "成片", x.label, `成片（ChatGPT 回報，請核對版本）｜${FILM_DIMS.find((d) => d.key === k)?.label ?? k}`, s ?? "未評估"]) : [])])] },
+    { name: "AI自我審查", rows: [["版本", "內容（分開評分）", "素材版本", "內容類型", "評估來源", "規則版本", "項目", "評估項目", "初步判斷", "支持證據", "反方證據", "適用", "裁決理由", "最終裁決", "原始扣分", "最終扣分", "是否需要修改"], ...rows.flatMap(({ ver, x, part }) => (x.audit ? x.audit.map((a) => [`V${ver.no}`, part, x.label, x.type ? TYPE_LABEL[x.type] : "", a.source, a.rules, a.dim, a.item, a.claim, a.evidence.join("、"), a.counter.join("、"), a.applicable ? "是" : "否", a.reason, `${VERDICTS[a.verdict].text}（${a.verdict}）`, a.raw, a.final, a.needFix ? "是" : "否"]) : [[`V${ver.no}`, part, x.label, "", "舊規則", "未經審查", "", "舊紀錄沒有審查資料，原樣保留", "", "", "", "", "", "", "", "", ""]]))] },
+    { name: "修改前後反向驗證", rows: [["新版", "原版", "內容", "模型", "原版分數（同條件重算）", "新版分數", "結論", "檢查", "結果", "說明"], ...v.flatMap(({ ver, r }) => (r.retest ? [...r.retest.checks.map((c) => [`V${ver.no}`, `V${r.retest!.base}`, r.retest!.part ? "社群貼文" : kindOf(ver.input), r.retest!.model, r.retest!.before, r.retest!.after, r.retest!.verdict, c.q, c.ok === null ? "無法判斷" : c.ok ? "通過" : "注意", c.note]), ...r.retest.wrong.map((w) => [`V${ver.no}`, `V${r.retest!.base}`, "", "", "", "", "", "檢討先前建議", "注意", w])] : []))] },
     { name: "拒絕原因與毒舌", rows: [["版本", "內容（分開評分）", "素材版本", "類型", "內容", "比例或改法"], ...rows.flatMap(({ ver, x, part }) => [...x.rejects.map((y) => [`V${ver.no}`, part, x.label, "拒絕原因（模擬）", y.reason, `${y.pct}%`]), ...x.roast.map((y) => [`V${ver.no}`, part, x.label, y.q, y.a, y.fix])])] },
     { name: "原始輸入", rows: [["版本", "素材版本", "文字", "社群貼文（另外評分）", "售價", "檔案"], ...p.versions.flatMap((ver) => ver.input.variants.map((x) => [`V${ver.no}`, x.label, x.text, x.post ?? "", x.price, x.files.map((f) => f.name).join("、")]))] },
     { name: "方法與限制", rows: [["說明"], ...[...new Set(v.flatMap((x) => x.r.limits))].map((x) => [x])] },
@@ -149,9 +152,13 @@ function analyze(body: Record<string, unknown>) {
           if (project && !parentId) throw new Bad("要求編號重複，請重新整理頁面");
           send({ stage: STAGES[0] });
           const now = new Date().toISOString();
-          const r = await runRule(input, { personas: f.personas, personaVersion: f.version, thresholds: index.settings.thresholds, now, id: requestId, stage: (s) => send({ stage: s }) }).catch((e) => { throw e instanceof EmptySample ? new Bad(e.message) : e; });
+          const opt = { personas: f.personas, personaVersion: f.version, thresholds: index.settings.thresholds, now, id: requestId };
+          const r = await runRule(input, { ...opt, stage: (s) => send({ stage: s }) }).catch((e) => { throw e instanceof EmptySample ? new Bad(e.message) : e; });
           const field = REWRITE_FIELD.find((x) => x === from?.field) ?? "";
           if (src && how) r.limits.push(sourceLine(src.no, how, label, field));
+          // 修改後重新測試：用同樣的人、同一套規則把原版重算一次再比，結論存在新版裡，原版不動
+          const base = src ?? project?.versions[project.versions.length - 1];
+          if (base) { const k = Math.max(0, input.variants.findIndex((x) => x.label === label)); const got = await retest(base, input, r, opt, k); if (got) r.retest = got; }
           const v: Version = { no: (project?.versions.length ?? 0) + 1, at: now, input, results: [r], fingerprint: print };
           const p: Project = project ? { ...project, versions: [...project.versions, v] } : { id: requestId, name: input.name, createdAt: now, updatedAt: now, archived: false, versions: [v], track: null };
           index.costs = [{ at: now, what: `${METHOD_LABEL.rule}：${p.name} V${v.no}`, usd: 0 }, ...index.costs].slice(0, 500);
@@ -267,7 +274,7 @@ export async function POST(request: Request) {
         const early = p.versions.flatMap((x) => x.results.map((y) => ({ x, y }))).filter(({ x, y }) => y.at < cut && (chosen ? x.no === chosen.no : domainOf(x.input) === domainOf(v.input))).at(-1);
         if (early && r.at >= cut) { v = early.x; r = early.y; }
         // 預測只在第一次加入追蹤時存下，之後改配對、重測或貼回結果都不會變
-        p.track = p.track ? { ...p.track, links } : { at: new Date().toISOString(), links, prediction: { ...(postOf(v) ? { post: postOf(v)!.x.scores } : {}), at: r.at, version: v.no, resultId: r.id, method: r.method, scores: r.variants[r.pick].scores, dims: Object.fromEntries((DIMS[domainOf(v.input)]).map((d) => [d.key, r.variants[r.pick].dims.find((x) => x.key === d.key)?.score ?? null])) } };
+        p.track = p.track ? { ...p.track, links } : { at: new Date().toISOString(), links, prediction: { ...(postOf(v) ? { post: postOf(v)!.x.scores } : {}), at: r.at, version: v.no, resultId: r.id, method: r.method, scores: r.variants[r.pick].scores, dims: Object.fromEntries(dimsOf(modelById(r.model)!).map((d) => [d.key, r.variants[r.pick].dims.find((x) => x.key === d.key)?.score ?? null])) } };
         await saveProject(p, index, `成效追蹤：「${p.name}」關聯 ${Object.values(links).join("、") || "（等待發布）"}`);
       } else throw new Bad("不支援的操作");
       return { project: p };

@@ -5,7 +5,8 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import MarketImprove, { Marked } from "@/components/MarketImprove";
 import { box, btn, call, download, field, primary, PrivateMedia, tw, type Home } from "@/components/MarketRoom";
 import { printReport } from "@/components/marketPrint";
-import { decide, diffConditions, diffSentences, DISCLAIMER, diffVersions, domainOf, modelsOf, postOf, SAMPLING_LABEL, sourceOf, FILM_DIMS, filmOf, LEVELS, mainResult, METHOD_LABEL, MIN_COVERAGE, MODE_LABEL, MODELS, SAMPLING, shortReason, SOURCE_LABEL, stripTitle, versionFacts, videoStatus, WORDING, type Input, type Project, type Result, type Version } from "@/lib/market";
+import { NO_ISSUE, summarize, TYPE_LABEL, VERDICTS, GATES, KEEP, confirmed } from "@/lib/marketAudit";
+import { decide, diffConditions, diffSentences, DISCLAIMER, diffVersions, domainOf, fixText, modelById, postModel, postOf, SAMPLING_LABEL, sourceOf, FILM_DIMS, filmOf, LEVELS, mainResult, METHOD_LABEL, MIN_COVERAGE, MODE_LABEL, MODELS, SAMPLING, shortReason, SOURCE_LABEL, stripTitle, versionFacts, videoStatus, WORDING, type Input, type Project, type Result, type VariantResult, type Version } from "@/lib/market";
 import { actualLine, PLATFORM_NAME, suggestVideos, type Tracked } from "@/lib/marketVerify";
 
 const show = (n: number | null | undefined) => (n === null || n === undefined ? "未評估" : n);
@@ -18,6 +19,40 @@ function Bar({ label, value, sub }: { label: string; value: number | null; sub?:
       <div className="flex justify-between gap-2"><span className="min-w-0">{label}{sub && <span className="text-brand-muted">　{sub}</span>}</span><span className={`font-black shrink-0 ${value === null ? "text-gray-500" : ""}`}>{show(value)}</span></div>
       <div className="h-2 rounded-full bg-gray-100 overflow-hidden mt-1">{value !== null && <div className="h-full rounded-full bg-brand-orange/80" style={{ width: `${value}%` }} />}</div>
     </div>
+  );
+}
+
+/** 自我審查結果：預設收合，點開才看每一項的證據與理由。顏色之外都有文字標示 */
+function AuditFold({ x, title = "AI 自我審查結果", source }: { x: VariantResult; title?: string; source: string }) {
+  if (!x.audit) return <Fold title={title}><p className="text-brand-muted">這是舊規則的紀錄，沒有經過審查，分數與建議原樣保留。按「修改後重新測試」就會用新的審查規則。</p></Fold>;
+  const n = summarize(x.audit), order = ["CONFIRMED", "RISK_ONLY", "REJECTED", "INSUFFICIENT_EVIDENCE", "NOT_APPLICABLE"] as const, c = x.counts;
+  const cells: [string, number, string][] = [["初步發現問題", n.found, ""], ["審查成立", n.confirmed, "🔴"], ["撤銷誤判", n.rejected, "🟢"], ["不適用", n.na, "⚪"], ["資料不足", n.insufficient, "⚪"], ["待驗證風險", n.risk, "🟡"]];
+  return (
+    <details className={box}>
+      <summary className="px-4 sm:px-5 py-4 text-sm font-extrabold text-brand-dark cursor-pointer">{title}<span className="block sm:inline text-xs font-semibold text-brand-muted">　成立 {n.confirmed}・撤銷 {n.rejected}・風險 {n.risk}・涵蓋率 {x.coverage}%</span></summary>
+      <div className="px-4 sm:px-5 pb-5 text-xs sm:text-sm font-semibold text-brand-dark space-y-3">
+        <dl className="grid grid-cols-3 sm:grid-cols-6 gap-2">{cells.map(([t, v, d]) => <div key={t} className="rounded-xl bg-gray-50 border border-gray-200 p-2 text-center"><dt className="text-[11px] text-brand-muted">{d} {t}</dt><dd className="text-lg font-black">{v}</dd></div>)}</dl>
+        <p>內容類型：{x.type ? TYPE_LABEL[x.type] : "未記錄"}　評估來源：{source}　資料涵蓋率：{x.coverage}%</p>
+        {c && c.estSecs !== null && <p className="text-brand-muted">原始輸入 {c.raw} 字；實際台詞 {c.spoken} 字（角色名稱 {c.speaker}、標點 {c.punct}、分鏡 {c.shot}、表情動作 {c.action}、製作說明 {c.note}，都不算配音）。預估配音 {c.estSecs} 秒；實際影片 {c.realSecs === null ? "未提供" : `${c.realSecs} 秒`}。</p>}
+        {order.map((o) => { const list = x.audit!.filter((a) => a.verdict === o); return list.length > 0 && (
+          <details key={o} open={o === "CONFIRMED"}>
+            <summary className="cursor-pointer font-black min-h-[36px]">{VERDICTS[o].dot} {VERDICTS[o].text}（{list.length}）</summary>
+            <ul className="space-y-2 pt-1">{list.map((a) => (
+              <li key={a.key} className={`rounded-xl border p-3 break-words ${VERDICTS[o].tone}`}>
+                <p className="font-black">【{VERDICTS[o].text}】{a.dim}｜{a.item}</p>
+                <p>初步判斷：{a.claim}</p>
+                {a.evidence.length > 0 && <p>支持證據：{a.evidence.join("、")}</p>}
+                {a.counter.length > 0 && <p>反方證據：{a.counter.join("、")}</p>}
+                <p>裁決理由：{a.reason}</p>
+                <p>扣分：{a.raw} → {a.final}　{a.needFix ? `需要修改：${a.fix}` : "不需要修改"}</p>
+                <p className="text-[11px]">八道審查：{GATES.map((g, i) => `${g}${a.gates[i] === null ? "－" : a.gates[i] ? "✓" : "✗"}`).join("　")}</p>
+              </li>
+            ))}</ul>
+          </details>
+        ); })}
+        <p className="text-[11px] text-brand-muted">扣分單位是總分的分數。八道審查的「✗」是這項批評沒有通過那一道，所以不能扣分；「－」是不需要或無法判斷。</p>
+      </div>
+    </details>
   );
 }
 
@@ -123,16 +158,19 @@ export default function MarketReport({ id, notice, home, onBack, onChanged, onRe
   const k = pick >= 0 && pick < r.variants.length ? pick : r.pick;
   const x = r.variants[k];
   const domain = domainOf(v.input);
-  const models = MODELS.filter((m) => m.domain === domain);
+  const models = MODELS.filter((m) => m.domain === domain && m.id in x.scores); // 只列這筆結果真的算過的模型
   const mid = model && models.some((m) => m.id === model) ? model : r.model;
   const score = x.scores[mid] ?? null;
-  const level = decide(score, x.coverage, r.thresholds);
+  const issues = x.audit && confirmed(x.audit).length;
+  const level = decide(score, x.coverage, r.thresholds, issues);
+  const source = r.method === "ai_group" ? "AI模擬推估（ChatGPT 手動貼回，系統核對原文）" : "規則檢測＋虛擬受眾評估（不是 AI 逐人語意分析，也不是真人市調）";
   const L = LEVELS[level];
   const seed = r.method === "history", own = v.results.filter((y) => y.part !== "post");
   // 有改稿來源就和來源版本比（可能不是上一版），否則和上一版比
   const src = sourceOf(v);
   const prev = (src && p.versions.find((y) => y.no === src.no)) || p.versions.find((y) => y.no === v.no - 1);
   const diff = prev ? diffVersions(prev, v, src?.label || undefined) : null;
+  const rt = r.retest && r.retest.base === prev?.no ? r.retest : null;
   const marks = diff ? diffSentences(diff.texts.before, diff.texts.after, domain) : null;
   const priced = r.variants.length > 1 && r.variants.every((y) => y.price && y.main.accept !== undefined);
   const isVideo = domain === "video";
@@ -152,7 +190,7 @@ export default function MarketReport({ id, notice, home, onBack, onChanged, onRe
   const oldWording = isVideo && r.method === "rule" && !r.limits.includes(WORDING);
   const openGpt = () => guard(() => setPanel("gpt"));
   // 社群貼文有自己的結果（文案模型）；和劇本分開，不合併
-  const po = v.input.mode === "video" ? postOf(v, k) : null, pm = modelsOf("copy")[0].id, poScore = po ? po.x.scores[pm] ?? null : null, poLevel = po ? LEVELS[decide(poScore, po.x.coverage, r.thresholds)] : null;
+  const po = v.input.mode === "video" ? postOf(v, k) : null, pm = po ? postModel(po.x) : "", poScore = po ? po.x.scores[pm] ?? null : null, poLv = po ? decide(poScore, po.x.coverage, r.thresholds, po.x.audit && confirmed(po.x.audit).length) : "none", poLevel = po ? LEVELS[poLv] : null;
   const openImprove = (post: boolean) => guard(() => { if (panel === "improve" && impPost === post) setPanel(""); else { setImpPost(post); setPanel("improve"); } });
   const sameScript = prev && isVideo && hasScript && (prev.input.variants.find((y) => y.label === v.input.variants[k]?.label)?.text ?? "") === (v.input.variants[k]?.text ?? "");
   const nextAction = {
@@ -185,7 +223,7 @@ export default function MarketReport({ id, notice, home, onBack, onChanged, onRe
           <div className={`grid md:grid-cols-2 ${v.input.mode === "video" ? "xl:grid-cols-4" : "xl:grid-cols-3"} gap-2 text-xs font-semibold`}>
             <div className="rounded-2xl border border-brand-border p-3 space-y-1">
               <h4 className="text-sm font-black">劇本預測｜{SOURCE_LABEL[r.method]}</h4>
-              <p className="flex flex-wrap items-center gap-2"><span className={score === null ? "text-xl font-black text-gray-500" : "text-4xl font-black"}>{score ?? "未評估"}</span>{score !== null && <span className={`rounded-xl border px-2 py-1 font-black ${L.tone}`}>{L.dot} {L.name}</span>}</p>
+              <p className="flex flex-wrap items-center gap-2"><span className={score === null || level === "none" ? "text-xl font-black text-gray-500" : "text-4xl font-black"}>{level === "none" && score !== null ? `已評估部分 ${score}` : score ?? "未評估"}</span>{score !== null && <span className={`rounded-xl border px-2 py-1 font-black ${L.tone}`}>{L.dot} {L.name}</span>}</p>
               <p>評估對象：{hasScript ? "劇本文字" : seed ? "歷史劇本（只有總分）" : "沒有劇本文字"}</p>
               <p>測試版本 V{v.no}{r.variants.length > 1 ? `・${x.label}` : ""}　規則版本 {mid}</p>
               {sameScript && <p className="text-brand-muted">劇本文字和 V{prev!.no} 相同（沒有修改），用這個版本的條件重算。</p>}
@@ -193,9 +231,10 @@ export default function MarketReport({ id, notice, home, onBack, onChanged, onRe
               {own.length > 1 && <select aria-label="分析方法" className={field} value={r.id} onChange={(e) => { const n = e.target.value; guard(() => { setRid(n); setPick(-1); }); }}>{own.map((y) => <option key={y.id} value={y.id}>{METHOD_LABEL[y.method]} {tw(y.at)}</option>)}</select>}
               <div className="rounded-xl bg-brand-peach-light p-2">
                 <p className="text-[11px] font-bold text-brand-muted">最優先建議</p>
-                <p className="font-black break-words">{seed ? "貼上劇本重測，才有各項分析" : x.topFix || (level === "none" ? "資料不足" : "沒有抓到明顯項目")}</p>
+                <p className="font-black break-words">{seed ? "貼上劇本重測，才有各項分析" : fixText(x)}</p>
                 {!seed && x.worst && <p>依據：{x.worst}</p>}
-                {oldWording && <p className="text-[11px] text-brand-muted">原版建議文字（V{v.no}，{tw(r.at)} 分析），保留原文。</p>}
+                {r.method === "rule" && issues === 0 && <p className="text-[11px] text-brand-muted">規則只檢查看得出來的缺點，不能證明好不好笑；沒有缺點的劇本分數會很接近，請以實測為準。</p>}
+                {oldWording && !seed && <p className="text-[11px] text-brand-muted">舊規則的紀錄（V{v.no}，{tw(r.at)}），沒有經過自我審查，保留原文。重測會用新的審查規則。</p>}
               </div>
               <button type="button" className={`${btn} w-full`} aria-expanded={panel === "improve" && !impPost} onClick={() => openImprove(false)}>一鍵產生改善版本</button>
             </div>
@@ -209,7 +248,7 @@ export default function MarketReport({ id, notice, home, onBack, onChanged, onRe
                   <p className="text-brand-muted">和劇本用同一批虛擬消費者；分數各算各的，不平均。</p>
                   <div className="rounded-xl bg-brand-peach-light p-2">
                     <p className="text-[11px] font-bold text-brand-muted">最優先建議</p>
-                    <p className="font-black break-words">{po.x.topFix || "沒有抓到明顯項目"}</p>
+                    <p className="font-black break-words">{fixText(po.x)}</p>
                     {po.x.worst && <p>依據：{po.x.worst}</p>}
                   </div>
                   <button type="button" className={`${btn} w-full`} aria-expanded={panel === "improve" && impPost} onClick={() => openImprove(true)}>一鍵產生改善版本</button>
@@ -240,7 +279,8 @@ export default function MarketReport({ id, notice, home, onBack, onChanged, onRe
               <button type="button" className="underline min-h-[36px]" onClick={onVerify}>到成效驗證</button>
             </div>
           </div>
-          {level === "none" && !seed && hasScript && <p className="text-xs font-bold text-amber-700">⚠ 能評估的項目只占權重 {x.coverage}%（需要 {MIN_COVERAGE}%）。</p>}
+          {level === "none" && !seed && hasScript && <p className="text-xs font-bold text-amber-700">⚠ 暫無法完整評估：能評估的項目只占權重 {x.coverage}%（需要 {MIN_COVERAGE}%）。上面的分數只代表查得到的部分。</p>}
+          {v.input.detected && <p className="text-xs font-bold text-sky-800">{v.input.detected}</p>}
           {r.compare && <p className="rounded-2xl p-3 text-sm font-black bg-gray-100">劇本比較：{r.compare.winner ? `相對較好：${r.compare.winner}` : r.compare.limited ? "差異有限，沒有明確贏家" : "資料不足，無法比較"}<span className="block text-xs font-semibold">{r.compare.note}　發布前請確認實際要發的版本。</span></p>}
           <details>
             <summary className="cursor-pointer text-xs font-bold text-brand-muted min-h-[36px]">更多動作</summary>
@@ -257,7 +297,7 @@ export default function MarketReport({ id, notice, home, onBack, onChanged, onRe
 
       {!isVideo && <section className={`${box} p-4 sm:p-6 space-y-3`} aria-label="市調結果摘要">
         <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
-          <div><span className="block text-[11px] font-bold text-brand-muted">綜合評分（滿分 100）</span><span className="text-5xl font-black text-brand-dark">{score ?? "—"}</span></div>
+          <div><span className="block text-[11px] font-bold text-brand-muted">綜合評分（滿分 100）</span><span className={level === "none" && score !== null ? "text-xl font-black text-gray-500" : "text-5xl font-black text-brand-dark"}>{level === "none" && score !== null ? `已評估部分 ${score}` : score ?? "—"}</span></div>
           <div className={`rounded-2xl border px-4 py-3 ${L.tone}`}><span className="block text-[11px] font-bold">{L.dot} {L.name}</span><span className="block text-base font-black">{L.text}</span></div>
           <div className="text-[11px] font-bold text-brand-muted leading-relaxed">
             {own.length > 1 ? <select aria-label="分析方法" className="border border-gray-300 rounded-lg px-2 py-1.5 bg-white text-brand-dark" value={r.id} onChange={(e) => { const n = e.target.value; guard(() => { setRid(n); setPick(-1); }); }}>{own.map((y) => <option key={y.id} value={y.id}>{METHOD_LABEL[y.method]} {tw(y.at)}</option>)}</select> : <span className="text-brand-dark">{METHOD_LABEL[r.method]}</span>}
@@ -265,11 +305,11 @@ export default function MarketReport({ id, notice, home, onBack, onChanged, onRe
             {models.length > 1 && <span className="inline-flex gap-1 mt-1">{models.map((m) => <button key={m.id} type="button" aria-pressed={mid === m.id} onClick={() => setModel(m.id)} className={`px-2 py-1 rounded-lg border ${mid === m.id ? "bg-brand-dark text-white" : "bg-white"}`}>{m.id} {show(x.scores[m.id])}</button>)}</span>}
           </div>
         </div>
-        {r.compare && <p className={`rounded-2xl p-3 text-sm font-black ${r.compare.winner ? "bg-emerald-50 text-emerald-800" : "bg-gray-100 text-gray-700"}`}>{r.compare.winner ? (r.level === "go" || r.level === "tune" ? `建議版本：${r.compare.winner}` : `相對較好：${r.compare.winner}（整體仍偏低，先改善再投入）`) : r.compare.limited ? "差異有限，沒有明確贏家" : "資料不足，無法比較"}<span className="block text-xs font-semibold mt-0.5">{r.compare.note}</span></p>}
-        {level === "none" && !seed && <p className="text-xs font-bold text-amber-700">⚠ 能評估的項目只占權重 {x.coverage}%（需要 {MIN_COVERAGE}%）。請補上文字內容{domain === "product" ? "、尺寸、材質與售價" : ""}，或用 ChatGPT 流程補齊。</p>}
+        {r.compare && <p className={`rounded-2xl p-3 text-sm font-black ${r.compare.winner ? "bg-emerald-50 text-emerald-800" : "bg-gray-100 text-gray-700"}`}>{r.compare.winner ? (["go", "tune", "keep"].includes(r.level) ? `建議版本：${r.compare.winner}` : `相對較好：${r.compare.winner}（整體仍偏低，先改善再投入）`) : r.compare.limited ? "差異有限，沒有明確贏家" : "資料不足，無法比較"}<span className="block text-xs font-semibold mt-0.5">{r.compare.note}</span></p>}
+        {level === "none" && !seed && <p className="text-xs font-bold text-amber-700">⚠ 暫無法完整評估：能評估的項目只占權重 {x.coverage}%（需要 {MIN_COVERAGE}%）。請補上文字內容{domain === "product" ? "、尺寸、材質與售價" : ""}，或用 ChatGPT 流程補齊。</p>}
         {seed ? <p className="text-sm font-semibold text-brand-muted">這筆只有總分，沒有劇本與各項分數。按「修改後重新測試」貼上劇本，就能得到完整分析。</p> : (
           <dl className="grid sm:grid-cols-3 gap-2 text-sm">
-            {([["最大優勢", x.best, "bg-emerald-50"], ["最大問題", x.worst, "bg-orange-50"], ["最優先改善", x.topFix, "bg-brand-peach-light"]] as const).map(([t, d, c]) => <div key={t} className={`rounded-2xl p-3 ${c}`}><dt className="text-[11px] font-bold text-brand-muted">{t}</dt><dd className="font-extrabold text-brand-dark break-words">{d || (level === "none" ? "資料不足" : "沒有抓到明顯項目")}</dd></div>)}
+            {([["最大優勢", x.best, "bg-emerald-50"], ["最大問題", x.worst, "bg-orange-50"], ["最優先改善", x.topFix, "bg-brand-peach-light"]] as const).map(([t, d, c]) => <div key={t} className={`rounded-2xl p-3 ${c}`}><dt className="text-[11px] font-bold text-brand-muted">{t}</dt><dd className="font-extrabold text-brand-dark break-words">{t === "最優先改善" ? fixText(x) : d || (x.audit && t === "最大問題" ? NO_ISSUE : level === "none" ? "資料不足" : "沒有抓到明顯項目")}</dd></div>)}
           </dl>
         )}
         <div className="grid grid-cols-2 sm:flex sm:flex-wrap gap-2 pt-1">
@@ -283,7 +323,7 @@ export default function MarketReport({ id, notice, home, onBack, onChanged, onRe
         </div>
       </section>}
 
-      {panel === "fix" && <div className={`${box} p-4 sm:p-5 space-y-2 text-sm font-semibold text-brand-dark`}><h4 className="font-black">改善建議（依影響大小排序）</h4>{x.fixes.length ? <><ol className="list-decimal pl-5 space-y-1">{x.fixes.map((f) => <li key={f}>{f}</li>)}</ol><button type="button" className={btn} onClick={() => copy(x.fixes.map((f, n) => `${n + 1}. ${f}`).join("\n"), "已複製改善建議。")}>複製</button></> : <p className="text-brand-muted">{seed || level === "none" ? "資料不足，請先補上內容再測一次。" : "規則沒有抓到需要改的項目。可以用 ChatGPT 再檢查一次。"}</p>}</div>}
+      {panel === "fix" && <div className={`${box} p-4 sm:p-5 space-y-2 text-sm font-semibold text-brand-dark`}><h4 className="font-black">改善建議（依影響大小排序）</h4>{x.fixes.length ? <><ol className="list-decimal pl-5 space-y-1">{x.fixes.map((f) => <li key={f}>{f}</li>)}</ol><button type="button" className={btn} onClick={() => copy(x.fixes.map((f, n) => `${n + 1}. ${f}`).join("\n"), "已複製改善建議。")}>複製</button></> : <p className="text-brand-muted">{seed ? "資料不足，請先補上內容再測一次。" : fixText(x)}</p>}</div>}
       {panel === "track" && <TrackPanel key={v.no} p={p} home={home} version={v.no} extra={split} save={async (links, version) => { if (await act({ action: "track", links, version }, "已加入成效追蹤，預測已鎖定。到「成效驗證」查看實際數據。")) setPanel(""); }} />}
       {panel === "improve" && (
         <MarketImprove key={`${v.no}:${k}:${r.id}:${impPost}`} p={p} v={v} k={k} x={impPost ? po?.x ?? null : x} post={impPost} guard={guard} setDirty={setDirty} onClose={() => setPanel("")} onAddText={() => onRetest(p, v.input)}
@@ -309,6 +349,13 @@ export default function MarketReport({ id, notice, home, onBack, onChanged, onRe
         <section ref={cmp} aria-label="版本比較結果" className={`${box} p-4 sm:p-5 space-y-2 text-xs sm:text-sm font-semibold text-brand-dark scroll-mt-24`}>
           <h4 className="font-black">與 V{prev!.no} 比較（{diff.note}）</h4>
           {src && <p className="text-brand-muted">改稿來源：V{src.no}{src.label && `・${src.label}`}｜{src.how}{src.field && `（只改${src.field}，另一欄原樣帶過來）`}。這是模擬結果，不是真人訪談；分數可能持平或退步。</p>}
+          {rt && (
+            <div className="rounded-2xl border border-brand-border p-3 space-y-2" aria-label="反向驗證">
+              <p className="font-black">{rt.part ? "社群貼文" : ""}反向驗證：{rt.verdict}<span className="block text-xs font-semibold text-brand-muted">用同一批人、同一套規則（{rt.model}・{rt.rules}）把 V{rt.base} 重算一次再比：{show(rt.before)} → {show(rt.after)}。V{rt.base} 原本的紀錄沒有變動。</span></p>
+              <ul className="space-y-1">{rt.checks.map((c) => <li key={c.q}><b>{c.ok === null ? "－ 無法判斷" : c.ok ? "✓ 通過" : "△ 注意"}</b>　{c.q}{c.note}</li>)}</ul>
+              {rt.wrong.length > 0 && <div><p className="font-black">檢討先前的建議</p><ul className="list-disc pl-5">{rt.wrong.map((w) => <li key={w}>{w}</li>)}</ul></div>}
+            </div>
+          )}
           {diff.differs.length > 0 && <p className="font-bold text-amber-700">比較條件不同，不判定高下：{diff.differs.join("；")}。V{prev!.no} {show(diff.before)}、V{v.no} {show(diff.after)}</p>}
           <table className="w-full max-w-md text-left"><thead><tr className="text-brand-muted"><th>評分模型</th><th>V{prev!.no}</th><th>V{v.no}</th><th>變動</th></tr></thead><tbody>
             {diff.scores.map((s) => { const d = s.before !== null && s.after !== null && !diff.differs.length ? Math.round((s.after - s.before) * 10) / 10 : null; return <tr key={s.model} className="border-t border-brand-border/60"><th scope="row" className="py-1.5">{s.model}</th><td className="font-black">{s.before ?? ""}</td><td className="font-black">{s.after ?? ""}</td><td>{d === null ? "" : d > 0 ? `▲ +${d}` : d < 0 ? `▼ ${d}` : "持平"}</td></tr>; })}
@@ -332,6 +379,7 @@ export default function MarketReport({ id, notice, home, onBack, onChanged, onRe
           {!diff.differs.length && ([["改善項目", diff.better], ["退步項目", diff.worse], ["仍然存在的問題", diff.still]] as const).map(([t, a]) => <div key={t}><p className="font-black">{t}</p>{a.length ? <ul className="list-disc pl-5">{a.map((y) => <li key={y}>{y}</li>)}</ul> : <p className="text-brand-muted">無</p>}</div>)}
         </section>
       )}
+      {prev && !diff && rt && <p className="text-xs font-bold text-brand-dark">反向驗證：{rt.verdict}（V{rt.base} {show(rt.before)} → V{v.no} {show(rt.after)}，同一批人、同一套規則）。</p>}
       {prev && !diff && <p className="text-xs font-bold text-brand-muted">V{prev.no} 與 V{v.no} 不判定高下。{diffConditions(mainResult(prev), mainResult(v)).join("；") || "分析方法或模型不同"}。</p>}
       {prev && isVideo && (
         <Fold title={`V${prev.no}／V${v.no} 內容並列`}>
@@ -354,19 +402,21 @@ export default function MarketReport({ id, notice, home, onBack, onChanged, onRe
           <section className={`${box} p-4 sm:p-5 space-y-2 text-xs sm:text-sm font-semibold text-brand-dark`} aria-label="毒舌審查">
             <h4 className="text-sm font-black">毒舌審查{roastMode ? "" : "（獨立計算，不併入主分數）"}</h4>
             {!roastMode && <p>{x.strict ? <>另外用 {x.strict.n} 位嚴格型受眾計算：<b className="text-lg font-black">{show(x.strict.score)}</b>{x.strict.score !== null && " 分"}</> : r.method === "ai_group" ? "這份是 ChatGPT 的回答，沒有另外的嚴格型受眾分數；可在上方切換到規則模擬查看。" : "資料不足，未評估。"}</p>}
-            <details open={roastMode || expand}><summary className="cursor-pointer font-bold min-h-[36px]">逐題審查（{x.roast.length} 題）</summary><div className="space-y-3 pt-2">{x.roast.length ? x.roast.map((y) => <div key={y.q} className="border-b border-brand-border/60 pb-2 last:border-0"><p className="font-black">{y.q}</p><p>{y.a}</p><p className="text-emerald-700">改法：{y.fix}</p></div>) : <p className="text-brand-muted">資料不足，未評估。</p>}</div></details>
+            <details open={roastMode || expand}><summary className="cursor-pointer font-bold min-h-[36px]">逐題審查（{x.roast.length} 題）</summary><div className="space-y-3 pt-2">{x.roast.length ? x.roast.map((y) => <div key={y.q} className="border-b border-brand-border/60 pb-2 last:border-0"><p className="font-black">{y.q}</p><p>{y.a}</p>{y.fix && <p className="text-emerald-700">改法：{y.fix}</p>}</div>) : <p className="text-brand-muted">資料不足，未評估。</p>}</div></details>
           </section>
           {po && <Fold title={`社群文案評分（${pm}，只讀貼文，另外計算）`} open={expand}>
-            {po.x.dims.map((d, n) => <div key={d.key}><Bar label={d.label} value={d.score} sub={`權重 ${modelsOf("copy")[0].weights[n]}%`} />{d.good.length > 0 && <p className="text-emerald-700 mt-1">✓ {d.good.join("；")}</p>}{d.bad.map((b) => <p key={b.text} className="text-orange-700 mt-0.5">△ {b.text}{b.fix && `　→ ${b.fix}`}</p>)}</div>)}
+            {po.x.dims.map((d, n) => <div key={d.key}><Bar label={d.label} value={d.score} sub={`權重 ${modelById(pm)!.weights[n]}%`} />{d.good.length > 0 && <p className="text-emerald-700 mt-1">✓ {d.good.join("；")}</p>}{d.bad.map((b) => <p key={b.text} className="text-orange-700 mt-0.5">△ {b.text}{b.fix && `　→ ${b.fix}`}</p>)}</div>)}
             <p className="text-brand-muted">互動引導只在貼文這裡評，劇本那邊不看。{Object.entries(po.x.scores).map(([m, n]) => `${m} ${n ?? "未評估"}`).join("、")}。</p>
           </Fold>}
           <Fold title="詳細評分" open={expand}>
             {isVideo && models.length > 1 && <div role="group" aria-label="規則版本" className="flex flex-wrap gap-2">{models.map((m) => <button key={m.id} type="button" aria-pressed={mid === m.id} onClick={() => setModel(m.id)} className={`${btn} ${mid === m.id ? "!bg-brand-dark !text-white" : ""}`}>{m.id} {show(x.scores[m.id])}</button>)}</div>}
             {isVideo && x.best && <p>最大優勢：{x.best}</p>}
-            {x.dims.map((d, n) => <div key={d.key}><Bar label={d.label} value={d.score} sub={`權重 ${models.find((m) => m.id === mid)!.weights[n]}%`} />{d.good.length > 0 && <p className="text-emerald-700 mt-1">✓ {d.good.join("；")}</p>}{d.bad.map((b) => <p key={b.text} className="text-orange-700 mt-0.5">△ {b.text}{b.fix && `　→ ${b.fix}`}</p>)}</div>)}
-            {domain === "video" && <div className="pt-2 space-y-1"><p className="font-black">成品影片項目</p>{FILM_DIMS.map((d) => <p key={d.key} className="flex justify-between"><span>{d.label}</span><span className={st.film ? "font-black" : "text-gray-500"}>{show(st.film?.[d.key])}</span></p>)}{!st.film && <p className="text-brand-muted">{x.secs ? `片長 ${x.secs.value} 秒（${x.secs.real ? "實際或你填的" : "依字數估計"}）。` : ""}系統沒有影音解析能力；要評估成品，請用 ChatGPT 流程並附上影片。</p>}</div>}
+            {x.dims.map((d, n) => <div key={d.key}><Bar label={d.label} value={d.score} sub={`權重 ${modelById(mid)!.weights[n]}%${d.na ? "・不適用，不計分" : d.score === null && x.audit ? "・資料不足，不計分" : d.base !== undefined && d.base !== null ? `・內容 ${d.base}，套用受眾特徵後 ${d.score}` : ""}`} />{d.good.length > 0 && <p className="text-emerald-700 mt-1">✓ {d.good.join("；")}</p>}{d.bad.map((b) => <p key={b.text} className="text-orange-700 mt-0.5">△ {b.text}{b.fix && `　→ ${b.fix}`}</p>)}</div>)}
+            {domain === "video" && <div className="pt-2 space-y-1"><p className="font-black">成品影片項目</p>{FILM_DIMS.map((d) => <p key={d.key} className="flex justify-between"><span>{d.label}</span><span className={st.film ? "font-black" : "text-gray-500"}>{show(st.film?.[d.key])}</span></p>)}{!st.film && <p className="text-brand-muted">{x.secs ? `片長 ${x.secs.value} 秒（${x.counts?.realSecs ? "影片實際長度" : x.secs.real ? "實際或你填的" : "預估秒數，依台詞字數"}）。` : ""}系統沒有影音解析能力；要評估成品，請用 ChatGPT 流程並附上影片。</p>}</div>}
             {r.checks.length > 0 && <div className="pt-2 space-y-1"><p className="font-black">《鳥有歪理》專屬檢查</p>{r.checks.map((c) => <p key={c.label}>{c.ok === null ? "⚪ 未評估" : c.ok ? "✅ 符合" : "❌ 不符合"}　{c.label}：{c.note}</p>)}</div>}
           </Fold>
+          <AuditFold x={x} source={source} title={po ? "AI 自我審查結果（劇本）" : undefined} />
+          {po && <AuditFold x={po.x} title="AI 自我審查結果（社群文案）" source={po.r.method === "ai_group" ? "AI模擬推估（ChatGPT 手動貼回，系統核對原文）" : "規則檢測＋虛擬受眾評估（不是 AI 逐人語意分析，也不是真人市調）"} />}
           <Fold title="不同族群反應">
             {x.general && <><Bar label={`選定受眾（${x.main.n} 人）`} value={x.main.score} /><Bar label={`一般大眾對照（${x.general.n} 人）`} value={x.general.score} /></>}
             {x.segments.length ? x.segments.map((s) => <Bar key={s.name} label={s.name} value={s.score} sub={`${s.n} 人${s.n < 30 ? "・樣本少" : ""}`} />) : <p className="text-brand-muted">{r.method === "ai_group" ? "ChatGPT 流程只估計整體反應，沒有分族群。可切換到規則模擬查看。" : "資料不足，未評估。"}</p>}
@@ -376,7 +426,7 @@ export default function MarketReport({ id, notice, home, onBack, onChanged, onRe
             {x.rejects.length ? <ol className="list-decimal pl-5">{x.rejects.map((y) => <li key={y.reason}>{y.reason}（{y.pct}%）</li>)}</ol> : <p className="text-brand-muted">沒有資料。</p>}
           </Fold>
           <Fold title="模擬留言（系統生成，不是真實顧客留言）">{x.comments.length ? <ul className="space-y-2">{x.comments.map((c, n) => <li key={n} className="rounded-xl bg-gray-50 border border-gray-200 p-3"><span className="text-[11px] text-brand-muted">【{r.method === "ai_group" ? "AI 生成" : "規則生成"}】{c.who}</span><span className="block">{c.text}</span></li>)}</ul> : <p className="text-brand-muted">沒有資料。</p>}</Fold>
-          <Fold title="改善建議">{x.fixes.length ? <ol className="list-decimal pl-5">{x.fixes.map((f) => <li key={f}>{f}</li>)}</ol> : <p className="text-brand-muted">沒有抓到需要改的項目。</p>}</Fold>
+          <Fold title="改善建議">{x.fixes.length ? <ol className="list-decimal pl-5">{x.fixes.map((f) => <li key={f}>{f}</li>)}</ol> : <p className="text-brand-muted">{x.audit ? KEEP : "沒有抓到需要改的項目。"}</p>}</Fold>
           {r.compare && <Fold title="版本比較" open>{isVideo && <><Facts cols={v.input.variants.map((y, n) => ({ name: y.label, v, k: n }))} /><p>哪一版實際發布尚未記錄：A／B 成效無法分版歸屬。要看成效，請把實際發布的那一版另存成單一市調再關聯影片（最好在發布前做，才算發布前預測）。</p>{split}<button type="button" className={btn} onClick={onVerify}>到成效驗證</button></>}<div className="overflow-x-auto"><table className={`w-full ${r.variants.length > 2 ? "min-w-[360px]" : ""}`}><thead><tr className="text-left text-brand-muted"><th>項目</th>{r.variants.map((y) => <th key={y.label} className="text-right pl-2">{y.label}</th>)}</tr></thead><tbody><tr className="font-black border-t border-brand-border/60"><td className="py-1.5">總分（{r.model}）</td>{r.variants.map((y) => <td key={y.label} className="text-right pl-2">{show(y.scores[r.model])}</td>)}</tr>{r.compare.diffs.map((d) => <tr key={d.label} className="border-t border-brand-border/60"><td className="py-1.5">{d.label}</td>{d.values.map((n, q) => <td key={q} className="text-right pl-2">{show(n)}</td>)}</tr>)}</tbody></table></div>{([["勝出原因", r.compare.why], ["落敗原因", r.compare.lose], ["其他版本可保留的優點", r.compare.keep]] as const).map(([t, a]) => a.length > 0 && <div key={t}><p className="font-black">{t}</p><ul className="list-disc pl-5">{a.map((y) => <li key={y}>{y}</li>)}</ul></div>)}{r.groups && <p className="text-brand-muted">隨機分組：{Object.entries(r.groups).map(([g, ids]) => `${g} ${ids.length} 人`).join("、")}（名單已保存）</p>}</Fold>}
           <Fold title="分析方法及限制"><ul className="list-disc pl-5">{r.limits.map((l) => <li key={l}>{l}</li>)}<li>人物資料版本：{r.persona}；評分模型：{r.model}；分析時間：{tw(r.at)}</li><li>{r.sample ? `抽樣：${SAMPLING_LABEL[r.sample.mode]}；原庫 ${r.sample.base} 位、擴充 ${r.sample.extra} 位；種子 ${r.sample.seed ?? "不適用"}；生成器 ${r.sample.gen || "不適用"}；抽樣識別碼 ${r.sample.id}；毒舌審查與主樣本重疊 ${r.sample.overlap} 位` : "抽樣方式、種子、識別碼：未知（舊紀錄沒有記）"}</li><li>{DISCLAIMER}</li></ul></Fold>
           <Fold title="原始內容">{v.input.variants.map((y) => <div key={y.label} className="space-y-2"><p className="font-black">{y.label}{y.price ? `　NT$${y.price.toLocaleString()}` : ""}</p>{y.text && <p className="whitespace-pre-wrap break-words">{y.text}</p>}<div className="flex flex-wrap gap-2">{y.files.map((f) => <PrivateMedia key={f.path} file={f} className={f.kind === "video" ? "w-40 h-28" : undefined} />)}</div></div>)}<p className="text-brand-muted">{MODE_LABEL[v.input.mode]}</p></Fold>

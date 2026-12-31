@@ -5,7 +5,7 @@ import { categoryOf } from "./socialAnalytics.ts";
 import { episodeOf, episodeOfText } from "./unified.ts";
 import { nameKey } from "./works.ts";
 import { reportReady, reportRange, ytState, ytTargetAt, type YtStore, type YtVideo } from "./youtube.ts";
-import { DIMS, METHOD_LABEL, type IndexRow } from "./market.ts";
+import { DIMS, dimsOf, METHOD_LABEL, modelById, type IndexRow } from "./market.ts";
 
 export type P3 = Platform | "YT";
 export const PLATFORM_NAME: Record<P3, string> = { FB: "Facebook", IG: "Instagram", YT: "YouTube" };
@@ -155,7 +155,7 @@ export function adviceFor(all: Tracked[], platform: Platform, series: string, mo
   // 固定取最早發布的前 N 支，之後的新作品不會混進同一次建議
   const rows = [...r.rows].sort((a, b) => a.at.localeCompare(b.at)).slice(0, count);
   const views = rows.map((x) => { const c = x.t.videos.find((v) => v.platform === platform)!.windows.h72.cells.播放量; return typeof c === "number" ? c : null; });
-  const by = DIMS.video.map((d) => ({ d, rho: spearman(rows.map((x) => x.t.dims[d.key] ?? null), views) })).filter((x) => x.rho !== null);
+  const m = modelById(model), by = (m ? dimsOf(m) : DIMS.video).map((d) => ({ d, rho: spearman(rows.map((x) => x.t.dims[d.key] ?? null), views) })).filter((x) => x.rho !== null);
   const up = by.filter((x) => x.rho! >= 0.4).map((x) => `「${x.d.label}」與播放排名同方向（${x.rho}），可考慮提高權重`);
   const down = by.filter((x) => x.rho! <= 0).map((x) => `「${x.d.label}」與播放排名沒有正向關係（${x.rho}），可考慮降低權重`);
   return {

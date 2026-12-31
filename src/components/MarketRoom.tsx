@@ -296,7 +296,7 @@ function NewSurvey({ home, draft, setDraft, onDone }: { home: Home; draft: Draft
             {([["video", "短影音"], ["product", "商品"], ["copy", "文案"]] as const).map(([k, l]) => <button key={k} type="button" aria-pressed={i.roastKind === k} onClick={() => set({ roastKind: k })} className={`${btn} ${i.roastKind === k ? "!bg-brand-dark !text-white" : ""}`}>{l}</button>)}
           </div>
         )}
-        {visualKind(i) && <p className="rounded-xl bg-amber-50 border border-amber-200 p-3 text-xs font-bold text-amber-800">規則模擬看不懂圖片與影片畫面，只會評估你填的文字。要比較畫面，請先建立，再用結果頁的「複製 ChatGPT 分析指令」。</p>}
+        {visualKind(i) && <p className="rounded-xl bg-amber-50 border border-amber-200 p-3 text-xs font-bold text-amber-800">規則檢測看不懂圖片與影片畫面，只會評估你填的文字。要比較畫面，請先建立，再用結果頁的「複製 ChatGPT 分析指令」。</p>}
 
         {needProduct && (
           <label className="block text-xs font-bold text-brand-muted">商品名稱{i.mode === "product" || isPrice ? "（必填）" : ""}

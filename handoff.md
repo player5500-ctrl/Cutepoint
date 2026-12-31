@@ -1,15 +1,40 @@
 # handoff｜Cutepoint 官網
 
-## Current Task（2026-12-31）：社群商機列出「讀不到留言」的貼文連結
-- **Status**：4 檔已 commit（本機），**尚未 push／部署**
+## Current Task（2026-12-31）：AI 市調室「自我質疑、反向驗證及評分合理性審查」
+- **Status**：程式完成，已 commit 到 `feature/market-audit`；**未上線**，正式站仍是 `1a75aaa`。是否已 push 以 `git log origin/feature/market-audit` 為準
+- **Completed**：
+  - 誤判原因：①B06 劇本走「社群文案市調」時套用貼文規則（`沒有情緒，像公告`、`沒有任何具體數字`、行動引導、轉傳對象）②數字只認 `\d`，不認「五年前」③情緒、情境、反轉各是一串固定關鍵字，沒命中就扣分（沒寫 bad 的規則也會默默少給分）④毒舌沒抓到缺點時改拿最低分項目回答⑤人物分數有 ±6 分是編號雜湊的隨機值
+  - 新增審查核心 `src/lib/marketAudit.ts`（文字判讀、八道審查、五種裁決、計分、ChatGPT 批評再核對、共用原則文字），所有相關功能都從這裡取裁決
+  - 新模型 B1.0（鳥有歪理八項）、V2.0、C2.0、P2.0；舊模型只留給舊紀錄顯示
+  - 重測新增反向驗證（`retest()`，存在新版的 `result.retest`）；結果頁新增預設收合的「AI 自我審查結果」；Excel 多「AI自我審查」「修改前後反向驗證」兩張表，PDF 同步
+- **Remaining**：push 分支 → Preview 驗收 → 上線
+- **Key Decisions / Reasons**：
+  - 有可觀察證據才扣分；沒命中關鍵字＝資料不足，不是缺點。資料不足會降低涵蓋率，不會拉高或拉低分數
+  - 量尺維持 46～86，沒有加分；代價是沒有缺點的劇本分數很接近（B06 與測試案例 B 都是 86.6），規則分不能拿來排誰比較好笑
+  - 新結果不再同時計算 V1.x（規格要求只顯示審查後的分數）；成效驗證裡新舊模型各驗各的
+  - B05「凡事要往好處想。」不再被建議刪掉（那是歪理的前提，審查沒有成立）
+  - 新增 `keep`（保留原版）決策：沒有成立的問題就不顯示「小幅修改」
+- **Important Modified Files**：新增 `src/lib/marketAudit.ts`；修改 `src/lib/{market,marketVerify}.ts`、`src/app/api/admin/market/route.ts`、`src/components/{MarketReport,MarketImprove,MarketVerify,MarketRoom}.tsx`、`src/components/marketPrint.ts`、`scripts/check-market.mjs`、`docs/AI市調室.md`
+- **Validation**（雲端 Linux 複本、隔離假資料）：`tsc --noEmit`、`npm run lint`、`npm run build`、`npm run check:analytics` PASS（check-market 50 項，含 A～H）；Chromium 桌機 1280／手機 390 實際操作 28/28；舊紀錄檔案在新增、查看後雜湊不變
+- **測試有改動**：舊測試中驗證 V1.2／C1.1 舊扣分行為的斷言已改成新規則（不是原封不動通過）
+- **未執行**：Preview、正式站、正式資料、真的把指令貼到 ChatGPT（用模擬回覆）、實體手機、既有 AB／價格／商品市調的瀏覽器操作（只有單元測試）
+- **Current Problems / Risks**：文字判讀是線索規則，不是語言模型，冷門哏多半會得到「資料不足」；舊的 ChatGPT 指令回覆沒有 `audit`，會被拒收
+- **Next Step**：`git push -u origin feature/market-audit` → Preview 驗收 → 使用者同意後才 push main
+- **Pitfalls / Do Not Repeat**：不要用「沒有出現某個詞」當扣分依據；新增規則時一定要寫 `proof`（證據）才可能成立；新增評分項目改 `dimsOf(model)`，不要直接用 `DIMS.video`（鳥有歪理是另一組）
+- **Git**：分支 `feature/market-audit`（基準 `1a75aaa` = origin/main）；回復點 `backup/before-market-audit-20261231`
+
+---
+# 前一任務（2026-12-31）：社群商機列出「讀不到留言」的貼文連結
+- **Status**：**已上線**（origin/main=`1a75aaa`，16:52 確認正式站 JS 已含新功能）。**待使用者**：按「手動同步」後展開清單比對原貼文（畫面與真實 Meta 資料未驗，原因未查明）
+- **正式資料結果（12/31 16:52 同步後，唯讀查看）**：清單 4 項＝2 支（EP05 複製十個自己、叮叮噹聖誕節）×貼文／Reels，各 1 則留言；IG 無。同 2 支在留言清單各已有 1 則（12/21、12/18），推測就是同一則、非漏接，**待使用者開原貼文確認**；Meta 回空清單的原因未查明
 - **補驗（16:55，雲端副本）**：tsc、eslint src、next build、check:analytics PASS；Chromium 桌機／手機以假資料確認清單可展開、連結開新分頁、無橫向捲動。真實 Meta 資料未驗。下方舊紀錄的「未執行」三項以本行為準
 - **Completed**：同步時記下「Meta 回報有留言、清單為空」的貼文（`SourceState.hiddenPosts`），後台同步狀態下方可展開看連結（標 Reels／貼文、文案前段、留言數）
 - **Important Modified Files**：`src/lib/leads.ts`、`src/lib/metaReels.ts`、`src/app/api/admin/leads/sync/route.ts`、`src/components/Leads.tsx`
 - **Validation**：`tsc --noEmit` PASS；`check-leads` 5 項、`check-reels` 17 項 PASS；hiddenPosts 解析以一次性腳本檢查 PASS。**未執行／未完成**：eslint（150 秒逾時）、next build、瀏覽器畫面、真實 Meta 資料
-- **Remaining / Next Step**：`git push origin HEAD:main` → 部署後按「手動同步」→ 展開清單比對原貼文（實際原因仍未查明）
+- **Remaining / Next Step**：部署後按「手動同步」→ 展開清單比對原貼文（實際原因仍未查明）
 - **Pitfalls**：清單只涵蓋各來源最新一頁（25 篇），同一支影片可能在「貼文」「Reels」各列一次
 
-## Current Task（2026-12-31）：AI 市調室「抽樣方式（一般／精準）＋劇本與社群貼文分開評分」
+# 前一任務（2026-12-31）：AI 市調室「抽樣方式（一般／精準）＋劇本與社群貼文分開評分」
 - **Status**：**完成並上線**（12/31，origin/main = `19ce25c`）。正式站唯讀驗收通過（含版本比較空白 V1.2 列的修正：B05 V2/V3 只剩 V1.1、V1.0）
 - **追加（16:30，已上線並驗收）**：社群文案卡「尚未提供」加「貼上我的文案」按鈕（開重測表單並跳到社群貼文欄）；價格市調售價欄加用法說明與範例。改 `MarketReport.tsx`、`MarketRoom.tsx`。驗證：tsc、lint、build、check:analytics PASS，Chromium 桌機／手機新按鈕與說明通過、抽樣分欄 77/77。Preview 未另驗。已 push（origin/main=`8a601af`）。正式站唯讀驗收（16:40，Chrome）：價格市調說明與範例顯示、短影音 B01 的「貼上我的文案」開重測表單且社群貼文欄取得焦點（欄位在畫面底部邊緣），未送出、未寫入資料。
 - **Completed**：
